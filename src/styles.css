@@ -566,7 +566,7 @@ h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
   min-width: 0; min-height: 0; border: 0; background: transparent; color: var(--cc, var(--accent)); cursor: pointer; text-align: left; -webkit-tap-highlight-color: transparent;
 }
 .tb-chord::before { content: ""; position: absolute; inset: -4px -3px -4px -3px; }
-.tb-cn { position: relative; display: inline-block; font: 800 15px/21px var(--ui); padding: 0 8px; border-radius: 11px; border: 1.5px solid var(--cc, var(--accent)); background: color-mix(in srgb, var(--cc, var(--accent)) 14%, var(--card)); color: var(--fg); white-space: nowrap; }
+.tb-cn { position: relative; display: inline-block; font: 800 15px/21px var(--ui); padding: 0 6px; border-radius: 11px; border: 1.5px solid var(--cc, var(--accent)); background: color-mix(in srgb, var(--cc, var(--accent)) 14%, var(--card)); color: var(--fg); white-space: nowrap; }
 .tb-chord.rec .tb-cn { border-style: dashed; font-style: italic; }
 .tb-dg { display: block; flex: none; color: var(--fg); margin-top: -1px; }
 .tb-dg svg { display: block; }
@@ -646,3 +646,5 @@ h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
 .tb-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .tb-chk { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; }
 .tb-chk input { width: 22px; min-height: 22px; }
+.screen.tab { --dgw: clamp(104px, 28vw, 460px); }
+@media (min-width: 768px) and (min-height: 600px) { .screen.tab { --dgw: clamp(200px, 26vw, 420px); } }

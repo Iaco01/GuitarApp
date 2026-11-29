@@ -70,3 +70,14 @@ test('real PDF: the tab rows agree with MarkItDown', { skip: skip || (hasMarkitd
   const tc = mk.filter((l) => cont.test(l) && l.includes('-')).length;
   assert.ok(Math.abs(oc - tc) <= 2, `${oc} vs ${tc} continuation rows`);
 });
+
+test('real PDF: chords recognized from the columns (counts only)', { skip }, async () => {
+  const { tabStrokeCounts } = await import('../src/chordrec.js');
+  const r = await readPdfText(readFileSync(FILE));
+  const s = parseTabText(r.text, { pdfTitle: r.title });
+  const counts = tabStrokeCounts(s, 0);
+  const names = Object.keys(counts).sort();
+  assert.deepEqual(names, ['A', 'C#m', 'D', 'E', 'F#m7']);
+  assert.ok(Object.values(counts).reduce((a, b) => a + b, 0) >= 20, 'many strokes');
+  assert.deepEqual(tabStrokeCounts(s, 1), {}, 'the second part has no chord columns');
+});

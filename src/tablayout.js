@@ -237,7 +237,7 @@ export function tabCursorPlace(layout, m, pos) {
   return null;
 }
 
-const nameWidth = (name) => Math.round(9.4 * name.length + 18);
+const nameWidth = (name) => Math.round(8.8 * name.length + 12);
 const DIAGRAM_W = 30;
 
 // The chord labels of a system: the written names and the chords recognized from the strokes, each over its column; the voice
@@ -291,10 +291,32 @@ function layoutLabels(sys, measures, analyses, width) {
     const total = () => w + (withDiagram ? DIAGRAM_W + 2 : 0);
     if (x + total() > width - 1) x = Math.max(1, width - 1 - total());
     if (x < end + 3 && withDiagram) { withDiagram = false; x = Math.max(c.x - w / 2 + 6, end + 3, 1); if (x + total() > width - 1) x = Math.max(1, width - 1 - total()); }
-    if (x < end + 1) continue; // no room at all: the name of the previous chord stays
+    if (x < end + 1 && kept.length && kept[kept.length - 1].diagram) {
+      // the diagram of the previous chord gives way to the name of this one
+      const pv = kept[kept.length - 1];
+      shownKeys.delete(pv.key);
+      pv.diagram = false;
+      pv.lw = pv.nameW;
+      end = pv.lx + pv.lw;
+      x = Math.max(c.x - w / 2 + 6, end + 3, 1);
+      if (x + total() > width - 1) x = Math.max(1, width - 1 - total());
+    }
+    if (x < end + 1) x = end + 3; // pushed right; the pass below moves the labels left together
     if (withDiagram) shownKeys.add(c.key);
     kept.push({ ...c, lx: x, lw: total(), nameW: w, diagram: withDiagram });
     end = x + total();
+  }
+  // labels pushed past the right edge: shift them left together while there is room, else drop the last recognized ones
+  for (let guard = 0; guard < kept.length; guard++) {
+    for (let i = kept.length - 1; i >= 0; i--) {
+      const limit = i === kept.length - 1 ? width - 1 : kept[i + 1].lx - 3;
+      if (kept[i].lx + kept[i].lw > limit) kept[i].lx = limit - kept[i].lw;
+    }
+    if (kept.length && kept[0].lx < 1) {
+      const idx = kept.map((k, i) => (k.recognized ? i : -1)).filter((i) => i >= 0).pop();
+      kept.splice(idx === undefined ? kept.length - 1 : idx, 1);
+      for (let i = 0, e = 0; i < kept.length; i++) { kept[i].lx = Math.max(kept[i].lx, e + 0); e = kept[i].lx + kept[i].lw + 3; }
+    } else break;
   }
   sys.labels = kept;
   sys.hasDiagram = kept.some((l) => l.diagram);
