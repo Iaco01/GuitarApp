@@ -1,8 +1,9 @@
 // Zero-dependency build: concatenates the ES modules reachable from src/main.js (topological
 // order) into one <script type="module"> and inlines the CSS, producing dist/index.html.
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, copyFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve, relative, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { sampleIndex } from '../src/samples.js';
 
 const IMPORT_RE = /^import\s*\{([^}]*)\}\s*from\s*(['"])(\.{1,2}\/[^'"]+)\2\s*;?\s*$/;
 const EXPORT_OK_RE = /^export\s+(?:async\s+function\*?|function\*?|const|class)\s+([A-Za-z_$][\w$]*)/;
@@ -113,10 +114,39 @@ export function buildProject({ root, outFile } = {}) {
   return { outFile: out, bytes: Buffer.byteLength(html, 'utf-8'), modules: order.map((m) => m.key) };
 }
 
+// Copies assets/samples/ to dist/samples/ (the recordings stay out of dist/index.html) and writes, for every instrument folder, an
+// index.json with the notes and their MIDI numbers (the app downloads only the folder of the sound in use).
+export function buildSamples({ root, outDir } = {}) {
+  const base = resolve(root || join(dirname(fileURLToPath(import.meta.url)), '..'));
+  const from = join(base, 'assets', 'samples');
+  const to = resolve(outDir || join(base, 'dist', 'samples'));
+  const sets = [];
+  if (!existsSync(from)) return { outDir: to, sets, files: 0, bytes: 0 };
+  mkdirSync(to, { recursive: true });
+  let files = 0;
+  let bytes = 0;
+  for (const ent of readdirSync(from, { withFileTypes: true })) {
+    const src = join(from, ent.name);
+    if (!ent.isDirectory()) { copyFileSync(src, join(to, ent.name)); continue; }
+    const names = readdirSync(src).filter((f) => f.toLowerCase().endsWith('.mp3'));
+    const dst = join(to, ent.name);
+    mkdirSync(dst, { recursive: true });
+    let size = 0;
+    for (const f of names) { copyFileSync(join(src, f), join(dst, f)); size += statSync(join(src, f)).size; files++; }
+    const index = sampleIndex(ent.name, names);
+    writeFileSync(join(dst, 'index.json'), JSON.stringify({ ...index, bytes: size }) + '\n', 'utf-8');
+    bytes += size;
+    sets.push({ set: ent.name, notes: index.notes.length, bytes: size });
+  }
+  return { outDir: to, sets, files, bytes };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const r = buildProject();
     console.log(`dist/index.html: ${r.bytes} byte (${(r.bytes / 1024).toFixed(1)} KB), ${r.modules.length} moduli`);
+    const sm = buildSamples();
+    console.log(`dist/samples: ${sm.files} campioni in ${sm.sets.length} cartelle (${(sm.bytes / 1024 / 1024).toFixed(1)} MB)`);
   } catch (err) {
     console.error(err.message);
     process.exit(1);
