@@ -35,7 +35,8 @@ function matchSection(part, label, index) {
 // Each note: { startSec, endSec, hz, vel, string, part, tech, glide: { hz, from, to } | null, legato, mute, vibrato, pre }
 // where startSec/endSec are song seconds on the timeline (so they follow tempo and speed) and `from`/`to` are
 // fractions of the note. Sorted by startSec.
-export function buildNotePlan(song, timeline, { guide = song.tab.guide, parts = null } = {}) {
+// `human`: strum directions and a human touch (dynamics +-15 %, timing +-4 ms), always the same for the same song.
+export function buildNotePlan(song, timeline, { guide = song.tab.guide, parts = null, human = false } = {}) {
   const capo = Number.isInteger(song.capo) ? song.capo : 0;
   const tuning = song.tab.tuning && song.tab.tuning.midi;
   const play = parts || [guide];
@@ -51,19 +52,33 @@ export function buildNotePlan(song, timeline, { guide = song.tab.guide, parts = 
       const rowCount = m.rowCount || m.rows.length;
       const mEnd = ev.startSec + ev.durSec;
       const notes = [];
-      for (const col of m.columns) {
+      m.columns.forEach((col, ci) => {
         const t0 = ev.startSec + col.pos * ev.durSec;
-        // low string first (the highest row index): a strum goes from the bass up
-        const stack = col.notes.slice().sort((a, b) => b.string - a.string);
+        // low string first (the highest row index): a down strum goes from the bass up
+        let stack = col.notes.slice().sort((a, b) => b.string - a.string);
+        const chordLike = stack.length >= 3;
+        const beatPos = col.pos * (Number(m.beats) || 4);
+        const onBeat = Math.abs(beatPos - Math.round(beatPos)) < 0.13;
+        const up = human && chordLike && !onBeat;
+        if (up) stack = stack.slice().reverse();
+        const rnd = human ? hrand(ev.startBeat * 131 + ci * 17 + pi * 7 + ev.measureIndex) : null;
+        const jitter = rnd ? rnd() * 0.004 : 0;
+        const stagger = !human ? SYNTH_STAGGER_SEC : up ? 0.0065 : 0.0105 + (rnd() + 1) * 0.0015;
         stack.forEach((n, k) => {
           const midi = tabNoteMidi(tuning, rowCount, n.string, capo, n.fret === null ? 0 : n.fret);
+          let vel = 0.9 / Math.sqrt(stack.length);
+          if (human) {
+            vel *= 1 + 0.15 * rnd();
+            if (chordLike) vel *= up ? (k < stack.length / 2 ? 0.8 : 0.55) : 1 - 0.1 * (k / stack.length);
+            vel = Math.min(1, vel);
+          }
           notes.push({
             baseStart: t0,
-            startSec: t0 + Math.min(k, 5) * SYNTH_STAGGER_SEC,
+            startSec: Math.max(0, t0 + jitter) + Math.min(k, 5) * stagger,
             endSec: 0,
             hz: midiToHz(midi),
             midi,
-            vel: 0.9 / Math.sqrt(stack.length),
+            vel,
             string: n.string,
             part: pi,
             tech: n.tech || '',
@@ -72,9 +87,10 @@ export function buildNotePlan(song, timeline, { guide = song.tab.guide, parts = 
             legato: false,
             mute: n.fret === null,
             vibrato: n.tech === '~' && !n.pre,
+            damp: false,
           });
         });
-      }
+      });
       // durations: to the next note on the same string, else to the end of the measure and a short tail
       const byString = new Map();
       for (const n of notes) {
@@ -87,6 +103,7 @@ export function buildNotePlan(song, timeline, { guide = song.tab.guide, parts = 
           const next = list[i + 1];
           n.endSec = next ? Math.max(n.startSec + 0.05, next.baseStart) : mEnd + SYNTH_TAIL_SEC;
           if (n.mute) n.endSec = n.startSec + SYNTH_MUTE_SEC;
+          n.damp = !!next && !n.mute; // the next note on the string stops it quickly
           const g = !n.pre && GLIDE[n.tech];
           if (g && !n.mute) {
             const target = next && !next.mute ? next.hz : midiToHz(n.midi + g.semis);
@@ -113,7 +130,16 @@ export function buildNotePlan(song, timeline, { guide = song.tab.guide, parts = 
   return plan;
 }
 
-// ---- Karplus-Strong string ----
+// Small deterministic generator (-1..1) for the human touch of the plan.
+function hrand(seed) {
+  let s = (seed * 2654435761) >>> 0 || 1;
+  return () => {
+    s = (Math.imul(s ^ (s >>> 15), 2246822519) + 1013904223) >>> 0;
+    return s / 4294967296 * 2 - 1;
+  };
+}
+
+// ---- Karplus-Strong string (round 14: kept as the "before" of the demo samples, see guitarsynth.js for the timbres) ----
 function lcg(seed) {
   let s = seed >>> 0 || 1;
   return () => {

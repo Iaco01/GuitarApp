@@ -276,3 +276,23 @@ export async function makeTabPdf(items, { compress = true, xrefStream = false, s
   push(ascii(`\nendstream\nendobj\nstartxref\n${xrefPos}\n%%EOF\n`));
   return new Uint8Array(Buffer.concat(chunks));
 }
+
+// ---- Round 15: an invented riff and an invented strummed bar for the sound demos (nothing from a real tab) ----
+// Tab text of one part: a strummed Am bar (down/up pattern), a G bar, then a single-note riff of two bars.
+export function demoTabText() {
+  const strum = (frets, cols) => {
+    const rows = frets.map(() => Array(16).fill('-'));
+    frets.forEach((f, r) => { if (f === null) return; for (const c of cols) rows[r][c] = String(f); });
+    return rows.map((r) => r.join(''));
+  };
+  const pat = [0, 4, 6, 10, 12, 14];
+  const am = strum([0, 1, 2, 2, 0, null], pat);
+  const g = strum([3, 0, 0, 0, 2, 3], pat);
+  const riff1 = ['----------------', '--------5-8-5---', '--2-4h5-------7-', '----------------', '0---------------', '----------------'];
+  const riff2 = ['----------------', '----------------', '7-5--4----------', '--------------2-', '--------0~~-----', '----------------'];
+  const L = ['Demo Riff TAB by Nobody', 'Standard Tuning (EADGBe)', '', '[Chords]'];
+  L.push(...tabSystem(measures([am, g]), [{ name: 'Am', at: 2 }, { name: 'G', at: 19 }]));
+  L.push('', '[Riff]');
+  L.push(...tabSystem(measures([riff1, riff2]), []));
+  return L.join('\n');
+}

@@ -157,6 +157,7 @@ export function createPlayer({ timeline, timeSignature = [4, 4], onFrame, onStat
   let engine = null;
   let synthOn = false;
   let notePlan = [];
+  let instrumentWanted = null;
   let noteCore = null;
   let volumeWanted = 0.8;
   let timer = null;
@@ -296,7 +297,12 @@ export function createPlayer({ timeline, timeSignature = [4, 4], onFrame, onStat
         await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 600))]);
       }
       usingAudio = ctx.state === 'running';
-      if (usingAudio && synth && !engine) { engine = synth.create(ctx); engine.setVolume(volumeWanted); }
+      if (usingAudio && synth && !engine) {
+        engine = synth.create(ctx);
+        engine.setVolume(volumeWanted);
+        if (engine.setInstrument) engine.setInstrument(instrumentWanted);
+        if (engine.prewarm) engine.prewarm(notePlan);
+      }
     } catch {
       usingAudio = false;
     }
@@ -377,6 +383,7 @@ export function createPlayer({ timeline, timeSignature = [4, 4], onFrame, onStat
     // The notes of the synth guitar for the current timeline (see tabsynth.js). Call before setTimeline when both change.
     setNotePlan(plan) {
       notePlan = plan || [];
+      if (engine && engine.prewarm) engine.prewarm(notePlan);
       if (engine && state === 'playing') { engine.silence(true); makeNoteCore(position() + 0.001, offset, anchor); }
     },
     setSynth(on) {
@@ -385,6 +392,8 @@ export function createPlayer({ timeline, timeSignature = [4, 4], onFrame, onStat
       if (state === 'playing') makeNoteCore(position() + 0.001, offset, anchor);
     },
     setSynthVolume(v) { if (engine) engine.setVolume(v); volumeWanted = v; },
+    // The timbre of the synth guitar (guitarsynth.js): applied now, or when the engine is created.
+    setSynthInstrument(id) { instrumentWanted = id; if (engine && engine.setInstrument) engine.setInstrument(id); },
     play() {
       if (state === 'playing' || state === 'counting') return Promise.resolve();
       return startAt(state === 'paused' ? restPos : 0);

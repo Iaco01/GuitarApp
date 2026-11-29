@@ -1,37 +1,105 @@
-// Web Audio side of the synth guitar: the plucked strings of tabsynth.js as AudioBuffers (rendered once per pitch and kept),
-// played with an envelope, the glides and the vibrato of the note, into one volume and a limiter.
+// Web Audio side of the synth guitar: the strings of guitarsynth.js as AudioBuffers (rendered once per pitch, dynamic and
+// timbre, and kept), played with an envelope, the glides and the vibrato of the note, into the bus of the instrument
+// (the amp: filter, saturation, cabinet; the room reverb), one volume and a limiter.
 
-import { renderPluck } from './tabsynth.js';
+import { renderString, instrumentOf, isInstrument, DEFAULT_INSTRUMENT, ampCurve, reverbImpulse, SYNTH_VOICE_LEVEL } from './guitarsynth.js';
 
-const SV_BUFFER_SEC = 2.6;
-const SV_CACHE_MAX = 80;
-const SV_MAX_VOICES = 28;
-const SV_RELEASE_SEC = 0.09;
+const SV_BUFFER_SEC = 3;
+const SV_CACHE_MAX = 90;
+const SV_MAX_VOICES = 30;
 
-// engine: { play(note, when), silence(futureOnly), setVolume(v), destroy() } on the context `ctx`.
-export function createSynthEngine(ctx) {
+const dbOfQ = (q) => 20 * Math.log10(Math.max(0.01, q));
+
+// engine: { play(note, when), silence(futureOnly), setVolume(v), setInstrument(id), prewarm(notes), destroy() } on the context `ctx`.
+export function createSynthEngine(ctx, { instrument = DEFAULT_INSTRUMENT } = {}) {
   const master = ctx.createGain();
-  master.gain.value = 0.8;
+  master.gain.value = 0.7;
   const limiter = ctx.createDynamicsCompressor();
-  limiter.threshold.value = -10;
-  limiter.knee.value = 12;
-  limiter.ratio.value = 6;
-  limiter.attack.value = 0.003;
+  limiter.threshold.value = -8;
+  limiter.knee.value = 10;
+  limiter.ratio.value = 8;
+  limiter.attack.value = 0.002;
   limiter.release.value = 0.15;
   master.connect(limiter);
   limiter.connect(ctx.destination);
-  const cache = new Map();
+  let cache = new Map();
   let voices = [];
+  let current = isInstrument(instrument) ? instrument : DEFAULT_INSTRUMENT;
+  let busIn = null;
+  let busNodes = [];
+  let warmTimer = null;
+  const irCache = new Map();
 
-  function bufferFor(hz) {
-    const key = Math.round(1200 * Math.log2(hz) / 2); // 2 cent steps
+  function filterNode(sec) {
+    const f = ctx.createBiquadFilter();
+    f.type = sec.type;
+    f.frequency.value = Math.min(sec.f, ctx.sampleRate * 0.45);
+    if (sec.type === 'peaking') { f.Q.value = sec.q || 1; f.gain.value = sec.gain || 0; } else if (sec.type === 'highshelf') f.gain.value = sec.gain || 0;
+    else f.Q.value = dbOfQ(sec.q || 0.7);
+    return f;
+  }
+
+  // the amp and the room of the instrument: busIn -> [pre filter] -> [input gain -> saturation] -> cabinet -> dry + reverb -> master
+  function buildBus() {
+    for (const n of busNodes) { try { n.disconnect(); } catch { /* ignore */ } }
+    busNodes = [];
+    const bus = instrumentOf(current).bus;
+    busIn = ctx.createGain();
+    busNodes.push(busIn);
+    let tail = busIn;
+    const chain = (node) => { tail.connect(node); tail = node; busNodes.push(node); };
+    if (bus.pre) chain(filterNode(bus.pre));
+    if (bus.drive) {
+      const pre = ctx.createGain();
+      pre.gain.value = bus.drive.pre;
+      chain(pre);
+      const ws = ctx.createWaveShaper();
+      ws.curve = ampCurve(bus.drive);
+      ws.oversample = '4x';
+      chain(ws);
+    }
+    for (const sec of bus.cab) chain(filterNode(sec));
+    const dry = ctx.createGain();
+    const mix = bus.reverb ? bus.reverb.mix : 0;
+    dry.gain.value = (1 - mix * 0.5) * bus.level;
+    tail.connect(dry);
+    dry.connect(master);
+    busNodes.push(dry);
+    if (bus.reverb) {
+      const key = current;
+      let ir = irCache.get(key);
+      if (!ir) {
+        const data = reverbImpulse(ctx.sampleRate, bus.reverb.seconds, bus.reverb.damp);
+        ir = ctx.createBuffer(1, data.length, ctx.sampleRate);
+        ir.getChannelData(0).set(data);
+        irCache.set(key, ir);
+      }
+      const conv = ctx.createConvolver();
+      conv.normalize = false;
+      conv.buffer = ir;
+      const wet = ctx.createGain();
+      wet.gain.value = mix * bus.level;
+      tail.connect(conv);
+      conv.connect(wet);
+      wet.connect(master);
+      busNodes.push(conv, wet);
+    }
+  }
+  buildBus();
+
+  const bucketOf = (vel) => (vel > 0.62 ? 2 : vel > 0.34 ? 1 : 0);
+  const VEL_OF_BUCKET = [0.3, 0.55, 0.85];
+
+  function bufferFor(hz, bucket) {
+    const step = Math.round(1200 * Math.log2(hz) / 2); // 2 cent steps
+    const key = `${current}|${step}|${bucket}`;
     let b = cache.get(key);
     if (b) {
       cache.delete(key);
       cache.set(key, b);
       return b;
     }
-    const data = renderPluck(2 ** (key * 2 / 1200), { sampleRate: ctx.sampleRate, seconds: SV_BUFFER_SEC });
+    const data = renderString(2 ** (step * 2 / 1200), { instrument: current, vel: VEL_OF_BUCKET[bucket], sampleRate: ctx.sampleRate, seconds: SV_BUFFER_SEC });
     b = ctx.createBuffer(1, data.length, ctx.sampleRate);
     b.getChannelData(0).set(data);
     cache.set(key, b);
@@ -53,25 +121,27 @@ export function createSynthEngine(ctx) {
   }
 
   return {
-    // The note: { hz, vel, startSec..., glide, legato, mute, vibrato, endSec } at ctx time `when`.
+    get instrument() { return current; },
+    // The note: { hz, vel, startSec..., glide, legato, mute, damp, vibrato, endSec } at ctx time `when`.
     play(note, when) {
       const now = ctx.currentTime;
       const t0 = Math.max(when, now);
       const dur = Math.max(0.04, note.endSec - note.startSec);
       const startHz = note.glide && note.glide.startHz ? note.glide.startHz : note.hz;
       const src = ctx.createBufferSource();
-      src.buffer = bufferFor(note.mute ? note.hz : startHz);
+      src.buffer = bufferFor(note.mute ? note.hz : startHz, note.legato ? 0 : bucketOf(note.vel));
       const gain = ctx.createGain();
-      const peak = Math.min(1, note.vel * (note.mute ? 0.6 : 1));
-      // a soft but quick attack (no click), then the natural decay of the string; the end of the note is a release
+      const peak = Math.min(1, note.vel * (note.mute ? 0.6 : 1)) * SYNTH_VOICE_LEVEL;
+      // a quick attack (no click: the buffer starts from silence), the natural decay of the string; at the end of the note
+      // the string is damped at once when the next note takes it (or the hand mutes it), else it dies away on its own
       gain.gain.setValueAtTime(0, t0);
-      gain.gain.linearRampToValueAtTime(peak, t0 + (note.legato ? 0.008 : 0.0025));
+      gain.gain.linearRampToValueAtTime(peak, t0 + 0.0015);
       const endAt = t0 + dur;
-      const rel = note.mute ? 0.03 : SV_RELEASE_SEC;
-      gain.gain.setValueAtTime(peak, Math.max(t0 + 0.01, endAt - rel));
-      gain.gain.linearRampToValueAtTime(0, endAt);
+      const tau = note.mute ? 0.012 : note.damp ? 0.02 : 0.12;
+      gain.gain.setValueAtTime(peak, Math.max(t0 + 0.002, endAt));
+      gain.gain.setTargetAtTime(0, Math.max(t0 + 0.002, endAt), tau);
       src.connect(gain);
-      gain.connect(master);
+      gain.connect(busIn);
       const v = { src, gain, when: t0, lfo: null };
       if (note.glide) {
         const g = note.glide;
@@ -90,12 +160,12 @@ export function createSynthEngine(ctx) {
         lfo.connect(depth);
         depth.connect(src.detune);
         lfo.start(t0);
-        lfo.stop(endAt + 0.05);
+        lfo.stop(endAt + tau * 8 + 0.05);
         v.lfo = lfo;
       }
       src.onended = () => drop(v);
       src.start(t0);
-      src.stop(endAt + 0.02);
+      src.stop(endAt + tau * 8 + 0.02);
       voices.push(v);
       if (voices.length > SV_MAX_VOICES) stopVoice(voices.shift(), ctx.currentTime, 0.04);
     },
@@ -113,10 +183,40 @@ export function createSynthEngine(ctx) {
       const x = Math.min(1, Math.max(0, v));
       master.gain.setTargetAtTime(x * x * 1.1, ctx.currentTime, 0.02);
     },
+    // Another timbre: the notes already sounding finish with the old bus, the next ones use the new.
+    setInstrument(id) {
+      const next = isInstrument(id) ? id : DEFAULT_INSTRUMENT;
+      if (next === current) return;
+      current = next;
+      cache = new Map();
+      buildBus();
+    },
+    // Renders the buffers of a note plan a few at a time while the page is idle, so that the first pass does not stall the clock.
+    prewarm(plan) {
+      if (warmTimer !== null) clearTimeout(warmTimer);
+      const todo = [];
+      const seen = new Set();
+      for (const n of plan) {
+        const k = Math.round(1200 * Math.log2(n.hz) / 2) + '|' + bucketOf(n.vel);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        todo.push(n);
+      }
+      let i = 0;
+      const step = () => {
+        warmTimer = null;
+        if (i >= todo.length || todo.length > SV_CACHE_MAX) return;
+        const n = todo[i++];
+        try { bufferFor(n.hz, bucketOf(n.vel)); } catch { /* ignore */ }
+        warmTimer = setTimeout(step, 4);
+      };
+      warmTimer = setTimeout(step, 50);
+    },
     destroy() {
+      if (warmTimer !== null) clearTimeout(warmTimer);
       voices = [];
       cache.clear();
-      try { master.disconnect(); limiter.disconnect(); } catch { /* ignore */ }
+      try { master.disconnect(); limiter.disconnect(); for (const n of busNodes) n.disconnect(); } catch { /* ignore */ }
     },
   };
 }
