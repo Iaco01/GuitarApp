@@ -109,7 +109,7 @@ const rec = (id, ok, info = '') => { if (!ok) fails++; console.log(`${ok ? 'PASS
     const inst = await page.evaluate(() => ({ g: window.__gapp.synth.instrument, saved: Object.keys(localStorage).map((k) => localStorage.getItem(k)).join('').includes('"tabInstrument":"classic"') }));
     rec('S1 the sound choice is applied and saved with the song', inst.g === 'classic' && inst.saved, JSON.stringify(inst));
     await page.click('#btn-test-sound');
-    await sleep(300);
+    for (let i = 0; i < 100 && !(await page.evaluate(() => window.__gapp.testSound)); i++) await sleep(100); // the samples are downloaded the first time
     const ts = await page.evaluate(() => window.__gapp.testSound || null);
     rec('S2 "Prova suono" plays a chord and a riff', !!ts && ts.notes >= 10 && ts.instrument === 'classic', JSON.stringify(ts));
     await page.click('#btn-inst-clean');

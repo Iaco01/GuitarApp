@@ -38,6 +38,7 @@ export class FakeContext {
     return this._node('osc', { frequency: 440 }, { started: [], stopped: [], start(t) { this.started.push(t); }, stop(t) { this.stopped.push(t); }, ctx });
   }
   createBuffer(ch, len, sr) { return fakeBuffer(len, sr, ch); }
+  decodeAudioData(bytes) { return Promise.resolve(fakeBuffer(bytes.byteLength * 1000, this.sampleRate)); }
   createBufferSource() {
     return this._node('src', { playbackRate: 1, detune: 0 }, {
       buffer: null, started: [], stopped: [], onended: null,

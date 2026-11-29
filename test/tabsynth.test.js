@@ -4,7 +4,7 @@ import { midiToHz, tabNoteMidi, buildNotePlan, renderPluck, estimatePitch, SYNTH
 import { parseTabText, TAB_STANDARD_MIDI } from '../src/tab.js';
 import { buildTabTimeline } from '../src/tabplay.js';
 import { createNoteScheduler } from '../src/player.js';
-import { syntheticTabText, tabSystem } from './fixtures/tab-fixtures.mjs';
+import { syntheticTabText, tabSystem, demoTabText } from './fixtures/tab-fixtures.mjs';
 
 const cents = (a, b) => 1200 * Math.log2(a / b);
 
@@ -140,4 +140,27 @@ test('note scheduler: lookahead, the same clock as the clicks, loop, seek', () =
   for (let t = 0; t < 4.2; t += 0.05) for (const x of lp.pull(t)) seen.push([x.note.i, +x.when.toFixed(3)]);
   assert.deepEqual(seen.map((s) => s[0]), [1, 2, 3, 1, 2, 3, 1, 2, 3]);
   assert.deepEqual(seen.map((s) => s[1]).slice(0, 4), [0, 0.5, 1, 1.5]);
+});
+
+test('humanised strums (round 16): strings 8-16 ms apart in the order of the stroke, down from the bass, up from the treble', () => {
+  const song = parseTabText(demoTabText());
+  song.tab.bpm = 96;
+  const plan = buildNotePlan(song, buildTabTimeline(song, {}), { guide: 0, human: true });
+  // group the notes of a strum: consecutive notes closer than 25 ms
+  const groups = [];
+  for (const n of plan) {
+    const g = groups[groups.length - 1];
+    if (g && n.startSec - g[g.length - 1].startSec < 0.025) g.push(n); else groups.push([n]);
+  }
+  const strums = groups.filter((g) => g.length >= 3);
+  assert.ok(strums.length >= 6);
+  let down = 0;
+  let up = 0;
+  for (const g of strums) {
+    const gaps = g.slice(1).map((n, i) => (n.startSec - g[i].startSec) * 1000);
+    assert.ok(gaps.every((x) => x >= 7.9 && x <= 16), 'gaps ' + gaps.map((x) => x.toFixed(1)).join(','));
+    const lowFirst = g[0].midi < g[g.length - 1].midi;
+    if (lowFirst) down++; else up++;
+  }
+  assert.ok(down > 0 && up > 0, `both directions: ${down} down, ${up} up`);
 });

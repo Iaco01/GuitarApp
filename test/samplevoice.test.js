@@ -197,3 +197,31 @@ test('volume and destroy do not throw; the steel sound falls back to the classic
   eng.silence(true);
   eng.destroy();
 });
+
+test('two engines of the page share one download and one copy of the samples; a failed load is tried again later', async () => {
+  const { forgetSharedSamples } = await import('../src/samplevoice.js');
+  forgetSharedSamples();
+  const urls = [];
+  let down = false;
+  const mk = (body) => ({ ok: true, clone() { return mk(body); }, async arrayBuffer() { return new Uint8Array(body).buffer; } });
+  const fetchFn = async (url) => {
+    urls.push(url);
+    if (down) return { ok: false };
+    if (url.endsWith('index.json')) return mk(new TextEncoder().encode(JSON.stringify({ notes: [{ name: 'E2', midi: 40, file: 'E2.mp3' }, { name: 'A2', midi: 45, file: 'A2.mp3' }] })));
+    return mk([1, 2, 3]);
+  };
+  const opts = { loadOptions: { base: 'http://x.test/samples/', fetchFn, cacheStorage: null } };
+  const a = createGuitarEngine(new FakeContext(), { instrument: 'classic', ...opts });
+  const b = createGuitarEngine(new FakeContext(), { instrument: 'classic', ...opts });
+  const [ra, rb] = await Promise.all([a.ready(), b.ready()]);
+  assert.deepEqual([ra, rb], ['samples', 'samples']);
+  assert.equal(urls.length, 3, 'index + 2 files, once');
+  forgetSharedSamples();
+  down = true;
+  const c = createGuitarEngine(new FakeContext(), { instrument: 'steel', ...opts });
+  assert.equal(await c.ready(), 'synth');
+  down = false;
+  const d = createGuitarEngine(new FakeContext(), { instrument: 'steel', ...opts });
+  assert.equal(await d.ready(), 'samples', 'a new engine tries the network again');
+  forgetSharedSamples();
+});

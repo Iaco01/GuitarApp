@@ -13,6 +13,21 @@ const SM_MAX_VOICES = 40;
 const SM_VOICE_LEVEL = 0.8; // a sample of velocity 1 before the bus
 const SM_LOAD_TIMEOUT_MS = 25000;
 const SM_BEND_TECH = 'b^r';
+const SM_RETRY_MS = 10000;
+
+// The decoded sets are shared by all the engines of the page (the player and "Prova suono"): one download, one copy in memory. An
+// AudioBuffer works on any context. A failed load is forgotten, so that the next try goes to the network again.
+const smShared = new Map();
+function sharedLoad(ctx, set, opts) {
+  let p = smShared.get(set);
+  if (!p) {
+    p = loadSampleSet(ctx, set, opts);
+    smShared.set(set, p);
+    p.catch(() => { if (smShared.get(set) === p) smShared.delete(set); });
+  }
+  return p;
+}
+export function forgetSharedSamples() { smShared.clear(); }
 
 export function createGuitarEngine(ctx, { instrument = DEFAULT_SOUND, onStatus = null, loader = null, loadOptions = {} } = {}) {
   const master = ctx.createGain();
@@ -26,7 +41,7 @@ export function createGuitarEngine(ctx, { instrument = DEFAULT_SOUND, onStatus =
   master.connect(limiter);
   limiter.connect(ctx.destination);
   const irCache = new Map();
-  const load = loader || ((set, opts) => loadSampleSet(ctx, set, opts));
+  const load = loader || ((set, opts) => sharedLoad(ctx, set, opts));
   let current = isSound(instrument) ? instrument : DEFAULT_SOUND;
   let busIn = null;
   let busNodes = [];
@@ -64,6 +79,7 @@ export function createGuitarEngine(ctx, { instrument = DEFAULT_SOUND, onStatus =
       return 'samples';
     }, (err) => {
       s.state = 'failed';
+      s.failedAt = Date.now();
       s.error = err && err.message ? err.message : String(err);
       emit({ state: 'failed', set: name, error: s.error });
       return 'synth';
@@ -228,6 +244,8 @@ export function createGuitarEngine(ctx, { instrument = DEFAULT_SOUND, onStatus =
     // loaded (the notes then use the synth) or are too slow.
     ready() {
       activated = true;
+      const old = sets.get(soundOf(current).set);
+      if (old && old.state === 'failed' && Date.now() - old.failedAt > SM_RETRY_MS) sets.delete(old.name); // it may work now: try again
       const s = ensureSet();
       if (s.state === 'ready') return Promise.resolve('samples');
       if (s.state === 'failed') return Promise.resolve('synth');
