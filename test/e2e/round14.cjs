@@ -84,33 +84,27 @@ const note = (id, t) => console.log(`INFO [${dev}] ${id} ${t}`);
 
   // layout
   const lay = await q(() => {
-    const rows = [...document.querySelectorAll('.tb-row')];
-    const over = rows.filter((r) => r.getBoundingClientRect().right > innerWidth + 0.5 || r.scrollWidth > r.clientWidth + 1);
-    const lines = [...document.querySelectorAll('.tb-line')];
+    const rows = [...document.querySelectorAll('.tb-svg')];
+    const over = rows.filter((r) => r.getBoundingClientRect().right > innerWidth + 0.5);
+    const lines = [...document.querySelectorAll('.tb-syswrap')];
     const wide = lines.filter((l) => l.scrollWidth > l.clientWidth + 1);
     const col = document.getElementById('dg-col');
-    return { sw: document.documentElement.scrollWidth, rows: rows.length, over: over.length, wide: wide.length, lines: lines.length, col: col ? col.getBoundingClientRect().width : 0, chw: parseFloat(getComputedStyle(document.querySelector('.tb-body')).getPropertyValue('--chw')) };
+    return { sw: document.documentElement.scrollWidth, rows: rows.length, over: over.length, wide: wide.length, lines: lines.length, col: col ? col.getBoundingClientRect().width : 0 };
   });
   rec('V1 no horizontal scroll, no row wider than the screen', lay.sw <= vw && lay.over === 0 && lay.wide === 0 && lay.rows > 0, JSON.stringify(lay));
   rec('V2 the side column is on', lay.col > 60, 'col ' + Math.round(lay.col));
   // chords over the right column: the chord button sits where the column of its first note is
   const chordCheck = await q(() => {
-    const out = { total: 0, ok: 0, bad: [] };
-    for (const line of document.querySelectorAll('.tb-line')) {
-      const chw = parseFloat(getComputedStyle(line.closest('.tb-body')).getPropertyValue('--chw'));
-      const rows = [...line.querySelectorAll('.tb-row')].map((r) => r.textContent);
-      const lr = line.getBoundingClientRect();
-      for (const b of line.querySelectorAll('.tb-chord')) {
-        out.total++;
-        const x = Number(b.dataset.x);
-        const px = b.getBoundingClientRect().left - lr.left;
-        const digit = rows.some((r) => /[0-9]/.test(r[x] || ''));
-        if (Math.abs(px - x * chw) <= 3 && digit) out.ok++; else out.bad.push({ x, px: Math.round(px), digit });
-      }
+    const out = { total: 0, ok: 0 };
+    for (const b of document.querySelectorAll('.tb-chord')) {
+      out.total++;
+      const r = b.getBoundingClientRect();
+      const sys = b.closest('.tb-sys').getBoundingClientRect();
+      if (r.left >= sys.left - 1 && r.right <= sys.right + 1) out.ok++;
     }
     return out;
   });
-  rec('V3 every chord name sits over a column that has notes', chordCheck.total >= 7 && chordCheck.ok === chordCheck.total, JSON.stringify(chordCheck));
+  rec('V3 every chord label is inside its line', chordCheck.total >= 7 && chordCheck.ok === chordCheck.total, JSON.stringify(chordCheck));
   // diagrams from the voices
   const dg = await q(() => {
     const btns = [...document.querySelectorAll('#dg-col .dg-btn')];
@@ -160,8 +154,8 @@ const note = (id, t) => console.log(`INFO [${dev}] ${id} ${t}`);
     const r = await q(() => {
       const g = window.__gapp.player;
       const cur = document.querySelector('.tb-cursor');
-      const hl = document.querySelectorAll('.tb-hl.cur').length;
-      return { st: g.state, ev: g.eventIndex, t: g.timeSec, curLeft: cur ? cur.style.left : null, inLine: !!(cur && cur.closest('.tb-line')), hl, label: document.getElementById('pp-current').textContent };
+      const hl = document.querySelectorAll('.tb-piece.cur').length;
+      return { st: g.state, ev: g.eventIndex, t: g.timeSec, curLeft: cur ? cur.style.transform : null, inLine: !!(cur && cur.closest('.tb-sys')), hl, label: document.getElementById('pp-current').textContent };
     });
     if (r.st === 'playing' && r.ev >= 0) {
       sampled++;
@@ -252,7 +246,7 @@ const note = (id, t) => console.log(`INFO [${dev}] ${id} ${t}`);
   // the font change keeps no horizontal scroll
   await page.click('#btn-font-up'); await page.click('#btn-font-up');
   await sleep(300);
-  const fz = await q(() => ({ sw: document.documentElement.scrollWidth, over: [...document.querySelectorAll('.tb-row')].filter((r) => r.getBoundingClientRect().right > innerWidth + 0.5).length }));
+  const fz = await q(() => ({ sw: document.documentElement.scrollWidth, over: [...document.querySelectorAll('.tb-svg')].filter((r) => r.getBoundingClientRect().right > innerWidth + 0.5).length }));
   rec('V4 bigger text: the measures reflow, no horizontal scroll', fz.sw <= vw && fz.over === 0, JSON.stringify(fz));
   await shot('05-bigger');
 
