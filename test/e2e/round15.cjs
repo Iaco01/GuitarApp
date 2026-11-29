@@ -5,7 +5,7 @@ const { chromium, devices } = require('playwright');
 const path = require('path');
 const fs = require('fs');
 const ROOT = path.resolve(__dirname, '..', '..');
-const URL = 'file://' + path.join(ROOT, 'dist', 'index.html');
+let URL; // set from the HTTP server of dist/ (serve.mjs): the samples are fetched, which does not work from file://
 const OUT = path.join(ROOT, 'test-artifacts', 'round-15');
 const SYNTH = path.join(ROOT, 'test-artifacts', 'round-14', 'synth.pdf');
 const UNNAMED = path.join(OUT, 'unnamed.pdf');
@@ -25,6 +25,8 @@ let fails = 0;
 const rec = (id, ok, info = '') => { if (!ok) fails++; console.log(`${ok ? 'PASS' : 'FAIL'} [${dev}] ${id} ${info}`); };
 
 (async () => {
+  const srv = await (await import('./serve.mjs')).serveDist();
+  URL = srv.url + 'index.html';
   const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
   const vw = PROFILES[dev].viewport.width;
   const errors = [];
@@ -141,5 +143,6 @@ const rec = (id, ok, info = '') => { if (!ok) fails++; console.log(`${ok ? 'PASS
   }
   rec('E0 no page errors', errors.length === 0, errors.join(' | ').slice(0, 300));
   await browser.close();
+  await srv.close();
   process.exit(fails ? 1 : 0);
 })();

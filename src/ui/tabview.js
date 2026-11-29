@@ -294,6 +294,21 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
     refreshHighlight();
   }
 
+  // the staff is laid out for the width of the page: drawn again when the text size or the diagram column change, and when the width
+  // changes (rotation, window)
+  let relayoutTimer = null;
+  let resizeObs = null;
+  function relayout() { buildBody(); }
+  function onResize() {
+    if (relayoutTimer !== null) clearTimeout(relayoutTimer);
+    relayoutTimer = setTimeout(() => {
+      relayoutTimer = null;
+      const first = bodyHolder.querySelector('.tb-lines');
+      if (first && Math.floor(first.clientWidth) !== layoutWidth) relayout();
+    }, 150);
+  }
+  window.addEventListener('resize', onResize);
+
   const analysesOf = (sec) => sec.measures.map((m) => analyzeTabMeasure(m, { tuningMidi: tab.tuning && tab.tuning.midi, rowCount: m.rowCount || m.rows.length }));
 
   function fillSection(pi, si, box, widthPx) {

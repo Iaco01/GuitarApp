@@ -50,9 +50,9 @@ export const midiOfHz = (hz) => 69 + 12 * Math.log2(hz / 440);
 // real recordings, see docs/reports/round-16-impl.md); `bus`: { pre, drive, cab, reverb, level } as in guitarsynth.js INSTRUMENTS[x].bus.
 // `amp`: the pickup of the electric goes through the amp chain of round 15 (crunch).
 export const SAMPLE_SOUNDS = {
-  classic: { set: 'guitar-nylon', gain: 1, bus: { pre: null, drive: 0, cab: [{ type: 'highpass', f: 50, q: 0.7 }], reverb: { mix: 0.1, seconds: 0.6, damp: 0.5 }, level: 1 } },
-  steel: { set: 'guitar-steel', gain: 1, bus: { pre: null, drive: 0, cab: [{ type: 'highpass', f: 50, q: 0.7 }], reverb: { mix: 0.1, seconds: 0.6, damp: 0.5 }, level: 1 } },
-  clean: { set: 'guitar-electric', gain: 1, bus: { pre: null, drive: 0, cab: [{ type: 'highpass', f: 60, q: 0.7 }], reverb: { mix: 0.2, seconds: 0.9, damp: 0.6 }, level: 1 } },
+  classic: { set: 'guitar-nylon', gain: 0.9, bus: { pre: null, drive: 0, cab: [{ type: 'highpass', f: 50, q: 0.7 }], reverb: { mix: 0.1, seconds: 0.6, damp: 0.5 }, level: 1 } },
+  steel: { set: 'guitar-steel', gain: 1.02, bus: { pre: null, drive: 0, cab: [{ type: 'highpass', f: 50, q: 0.7 }], reverb: { mix: 0.1, seconds: 0.6, damp: 0.5 }, level: 1 } },
+  clean: { set: 'guitar-electric', gain: 1.4, bus: { pre: null, drive: 0, cab: [{ type: 'highpass', f: 60, q: 0.7 }], reverb: { mix: 0.2, seconds: 0.9, damp: 0.6 }, level: 1 } },
   crunch: {
     set: 'guitar-electric',
     gain: 1,
@@ -61,7 +61,7 @@ export const SAMPLE_SOUNDS = {
       drive: { pre: 7, k: 2.4, asym: 0.22 },
       cab: [{ type: 'highpass', f: 90, q: 0.7 }, { type: 'peaking', f: 2500, q: 1.2, gain: 3 }, { type: 'peaking', f: 140, q: 1, gain: 3 }, { type: 'lowpass', f: 4200, q: 0.7 }, { type: 'lowpass', f: 4800, q: 0.6 }],
       reverb: { mix: 0.1, seconds: 0.6, damp: 0.7 },
-      level: 0.33,
+      level: 0.19,
     },
   },
 };
