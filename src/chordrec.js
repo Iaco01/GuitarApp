@@ -75,7 +75,7 @@ export function strumDirection(pos, beats) {
 
 export const TAB_CHORD_MIN_NOTES = 3;
 
-const lowEIndex = (row, n) => n - 1 - row;
+const recLowEIndex = (row, n) => n - 1 - row;
 
 // What the columns of a measure are: [{ col, x, pos, kind, notes, chord, run, first, dir }].
 //   kind: 'note' (one), 'dyad' (two), 'chord' (3+ played notes: chord set, or the 3+ notes that no name explains: 'stack'),
@@ -95,7 +95,7 @@ export function analyzeTabMeasure(measure, { tuningMidi = null, rowCount = 6 } =
     const item = { col: ci, x: col.x, pos: col.pos, kind: 'note', notes: col.notes.map((n) => ({ ...n, midi: n.fret === null ? null : tun[n.string] + n.fret })), chord: null, run: -1, first: false, dir: strumDirection(col.pos, beats) };
     if (played.length >= TAB_CHORD_MIN_NOTES) {
       const frets = new Array(rowCount).fill('x');
-      for (const n of played) frets[lowEIndex(n.string, rowCount)] = n.fret;
+      for (const n of played) frets[recLowEIndex(n.string, rowCount)] = n.fret;
       const midi = played.map((n) => tun[n.string] + n.fret);
       const writtenChord = [...measure.chords].reverse().find((c) => c.x <= col.x) || measure.chords[0] || null;
       const rec = identifyChord(midi);
@@ -107,13 +107,13 @@ export function analyzeTabMeasure(measure, { tuningMidi = null, rowCount = 6 } =
     } else if (played.length === 2) item.kind = 'dyad';
     else if (muted.length >= TAB_CHORD_MIN_NOTES && played.length === 0) item.kind = 'muted';
     if (item.kind === 'chord') {
-      const key = item.chord.name + '|' + item.chord.frets.join('.');
+      // consecutive strokes with the same name are one chord (a bass note and then the strum: the fuller voice is the voicing)
+      const key = item.chord.name;
       if (!current || current.key !== key) {
-        const shape = rowCount === 6 ? shapeFromFrets(item.chord.frets) : null;
-        current = { key, name: item.chord.name, written: item.chord.written, recognized: item.chord.recognized, frets: item.chord.frets, strokes: [], shape };
+        current = { key, name: item.chord.name, written: item.chord.written, recognized: item.chord.recognized, frets: item.chord.frets, strokes: [], shape: null };
         runs.push(current);
         item.first = true;
-      }
+      } else if (item.chord.frets.filter((f) => f !== 'x').length > current.frets.filter((f) => f !== 'x').length) current.frets = item.chord.frets;
       item.run = runs.length - 1;
       current.strokes.push(items.length);
     } else if (item.kind === 'muted' && current) {
@@ -122,6 +122,7 @@ export function analyzeTabMeasure(measure, { tuningMidi = null, rowCount = 6 } =
     } else if (item.kind !== 'muted') current = null;
     items.push(item);
   });
+  if (rowCount === 6) for (const r of runs) r.shape = shapeFromFrets(r.frets);
   return { items, runs };
 }
 

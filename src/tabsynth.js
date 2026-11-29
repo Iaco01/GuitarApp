@@ -130,6 +130,17 @@ export function buildNotePlan(song, timeline, { guide = song.tab.guide, parts = 
   return plan;
 }
 
+// "Prova suono": an invented chord (Am, a down strum) and a short riff of single notes, as a note plan in seconds from 0.
+export function buildDemoPlan() {
+  const plan = [];
+  const hz = midiToHz;
+  const add = (startSec, endSec, midi, vel, extra = {}) => plan.push({ startSec, endSec, hz: hz(midi), midi, vel, string: 0, part: 0, tech: '', pre: false, glide: null, legato: false, mute: false, vibrato: false, damp: false, ...extra });
+  [45, 52, 57, 60, 64].forEach((m, i) => add(i * 0.012, 1.7, m, 0.62 - i * 0.03));
+  // a riff on A minor pentatonic: A3 C4 D4 E4 . D4 C4 A3
+  [[1.9, 57], [2.15, 60], [2.4, 62], [2.65, 64], [3.0, 62], [3.25, 60], [3.5, 57]].forEach(([t, m], i, a) => add(t, i + 1 < a.length ? a[i + 1][0] : t + 0.9, m, 0.8, { damp: i + 1 < a.length }));
+  return plan;
+}
+
 // Small deterministic generator (-1..1) for the human touch of the plan.
 function hrand(seed) {
   let s = (seed * 2654435761) >>> 0 || 1;

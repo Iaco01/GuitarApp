@@ -1,5 +1,6 @@
-// Tab song screen (round 14): the tab in monospace reflowed to the screen width, a cursor that moves with the play,
-// the chord diagrams as written in the tab, the part selector and the order of the sections.
+// Tab song screen (round 14, graphics redone in round 15): the tab drawn as an SVG staff of the app (fret pills, strokes for the
+// chords, drawn techniques, a rhythm grid), measures reflowed to the width, a soft cursor that moves with the play, the chord
+// diagrams (written and recognized), the part selector, the order of the sections and the choice of the guitar sound.
 
 import { domEl, domClear } from './dom.js';
 import { saveSong, deleteSong, getDevice, saveDevice } from '../storage.js';
@@ -7,19 +8,22 @@ import { createPlayer } from '../player.js';
 import { createPlayPanel } from './playpanel.js';
 import { applyTheme } from './songview.js';
 import { createSynthEngine } from '../synthvoice.js';
-import { buildNotePlan } from '../tabsynth.js';
+import { buildNotePlan, buildDemoPlan } from '../tabsynth.js';
+import { INSTRUMENT_LIST, DEFAULT_INSTRUMENT, isInstrument } from '../guitarsynth.js';
+import { analyzeTabMeasure, tabRecognizedVoices } from '../chordrec.js';
+import { renderSystemSvg, strokeSummary } from '../tabdraw.js';
 import { renderDiagramSvg } from '../diagram.js';
 import { getChordShapes } from '../chords-db.js';
 import { formatBpm } from '../render.js';
 import { buildTabTimeline, tabColumnAt, tabChordAt, tabSectionBpm, arrangementRepeat, arrangementRemove, arrangementMove, arrangementAdd, TAB_BPM_MIN, TAB_BPM_MAX } from '../tabplay.js';
-import { layoutTabMeasures, tabCursorPlace, tabRowLabels } from '../tablayout.js';
+import { layoutTabStaff, tabCursorPlace, tabRowLabels, staffTop, systemHeight, TAB_STAFF } from '../tablayout.js';
 import { tabChordVoices, tabPartHasChords, tabArrangement, tabDefaultArrangement, tabSectionTitle, tabTechniquesUsed, TAB_TECHNIQUES, normalizeTab, tabMeasureCount } from '../tab.js';
 
 const TB_FONT_MIN = 0.7;
 const TB_FONT_MAX = 2.0;
 const TB_SCROLL_PAUSE_MS = 4000;
 const TB_LOW_SCREEN_PX = 700;
-const TB_FONT_PX = 11;
+const TB_PART_COLORS = [5, 6, 3, 1, 7, 4];
 
 let tbActive = null;
 
@@ -55,10 +59,12 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
   let lastFrameKey = '';
   let lastCursor = '';
   let countScrolled = -1;
-  let layouts = new Map(); // "part.sec" -> { lines, lineEls, measures }
-  let segEls = new Map(); // "part.sec.measure" -> [{ hl, lineEl, line, seg }]
-  let chw = 6.6;
-  let widthChars = 0;
+  let layouts = new Map(); // "part.sec" -> { layout, sysEls, measures, analyses }
+  let segEls = new Map(); // "part.sec.measure" -> [{ hl }]  (the pieces of the measure)
+  let colEls = new Map(); // "part.sec.measure.column" -> [elements that light up]
+  let litCols = [];
+  let layoutWidth = 0;
+  let bubble = null;
   let voiceBtns = new Map();
   let sideNames = { cur: null, next: null };
   let sideCur = null;
@@ -73,7 +79,7 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
   };
 
   let timeline = buildTabTimeline(song, { speed, guide: guideIndex() });
-  const gapp = { player: { state: 'stopped', timeSec: 0, eventIndex: -1, beatIndex: -1 }, timeline, tab: { part: partSel, guide: guideIndex() }, synth: { on: true, volume: 0.8, click: false, capo: 0 } };
+  const gapp = { player: { state: 'stopped', timeSec: 0, eventIndex: -1, beatIndex: -1 }, timeline, tab: { part: partSel, guide: guideIndex() }, synth: { on: true, volume: 0.8, click: false, capo: 0, instrument: 'clean' } };
   window.__gapp = gapp;
 
   const onNotice = (text) => { if (!song.view.wakeNoticeClosed && panel) panel.showNotice(text); };
@@ -85,6 +91,8 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
   player.setMetronome(clickOn);
   player.setSynth(synthOn);
   player.setSynthVolume(synthVol);
+  let instrument = isInstrument(song.view.tabInstrument) ? song.view.tabInstrument : DEFAULT_INSTRUMENT;
+  player.setSynthInstrument(instrument);
   const synthParts = () => {
     if (partSel !== 'all') return [partSel];
     const sel = Array.isArray(song.view.synthParts) ? song.view.synthParts : [];
@@ -95,12 +103,12 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
 
   function rebuildTimeline() {
     timeline = buildTabTimeline(song, { speed, guide: guideIndex() });
-    notePlan = buildNotePlan(song, timeline, { guide: guideIndex(), parts: synthParts() });
+    notePlan = buildNotePlan(song, timeline, { guide: guideIndex(), parts: synthParts(), human: true });
     player.setNotePlan(notePlan);
     player.setTimeline(timeline);
     gapp.timeline = timeline;
     gapp.plan = notePlan;
-    gapp.synth = { on: synthOn, volume: synthVol, click: clickOn, capo: song.capo || 0 };
+    gapp.synth = { on: synthOn, volume: synthVol, click: clickOn, capo: song.capo || 0, instrument };
     gapp.tab.part = partSel;
     gapp.tab.guide = guideIndex();
     lastFrameKey = '';
@@ -126,7 +134,13 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
     const shape = shapeOfVoice(voiceByName(label));
     return shape ? renderDiagramSvg(shape, { size: 30 }) : '';
   }
-  const colorOf = (name) => `var(--c${Math.max(0, song.chords.indexOf(name)) % 10})`;
+  const colorOf = (name) => {
+    const i = song.chords.indexOf(name);
+    if (i >= 0) return `var(--c${i % 10})`;
+    let h = 0;
+    for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return `var(--c${h % 10})`;
+  };
 
   function openVoiceSheet(v) {
     const shape = shapeOfVoice(v);
@@ -137,7 +151,7 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
     const card = domEl('div', { class: 'sheet-card' },
       domEl('div', { class: 'sheet-name', style: { '--cc': colorOf(v.name) } }, v.name),
       shape ? dgBox : domEl('p', null, 'Diagramma non disponibile'),
-      domEl('p', { class: 'tb-voice-note' }, v.shape ? `Come è scritto nella tab${v.shape.baseFret > 1 ? ' (dal tasto ' + v.shape.baseFret + ')' : ''}` : 'Forma del dizionario: la tab non dà una voce chiara'),
+      domEl('p', { class: 'tb-voice-note' }, v.recognized ? `Riconosciuto dalle note della tab${v.shape && v.shape.baseFret > 1 ? ' (dal tasto ' + v.shape.baseFret + ')' : ''}: il nome non è scritto sopra` : v.shape ? `Come è scritto nella tab${v.shape.baseFret > 1 ? ' (dal tasto ' + v.shape.baseFret + ')' : ''}` : 'Forma del dizionario: la tab non dà una voce chiara'),
       domEl('button', { type: 'button', class: 'btn primary', onclick: close }, 'Chiudi'));
     const sheet = domEl('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Accordo ' + v.name, onclick: (e) => { if (e.target === sheet) close(); } }, card);
     document.addEventListener('keydown', onKey);
@@ -156,18 +170,18 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
     voiceBtns = new Map();
     sideCur = sideNext = null;
     const dp = diagramPartIndex();
-    voices = tabChordVoices(song, dp);
+    voices = [...tabChordVoices(song, dp), ...tabRecognizedVoices(song, dp).filter((r) => !tabChordVoices(song, dp).some((w) => w.name === r.name && w.shape && r.shape && w.shape.frets.join('.') === r.shape.frets.join('.')))];
     if (dgMode === 'none') return;
     const col = domEl('div', { class: dgMode === 'side' ? 'dg-col' : 'dg-row', id: dgMode === 'side' ? 'dg-col' : 'dg-row', 'aria-label': 'Accordi della tab' });
     voices.forEach((v) => {
       const shape = shapeOfVoice(v);
       const btn = domEl('button', {
         type: 'button',
-        class: (dgMode === 'side' ? 'dg-btn dg-side-btn' : 'dg-btn') + (shape ? '' : ' none') + (v.shape ? ' from-tab' : ''),
+        class: (dgMode === 'side' ? 'dg-btn dg-side-btn' : 'dg-btn') + (shape ? '' : ' none') + (v.shape ? ' from-tab' : '') + (v.recognized ? ' recognized' : ''),
         'data-chord': v.name,
         'data-orig': v.name,
         'data-key': v.key,
-        'aria-label': 'Accordo ' + v.name + (v.shape ? ' come nella tab' : ''),
+        'aria-label': 'Accordo ' + v.name + (v.recognized ? ' riconosciuto dalle note' : v.shape ? ' come nella tab' : ''),
         style: { '--cc': colorOf(v.name) },
         onclick: () => openVoiceSheet(v),
       });
@@ -175,7 +189,8 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
         const holder = domEl('span', { class: 'dg-svg' });
         if (shape) holder.innerHTML = renderDiagramSvg(shape, { size: 64 });
         btn.append(holder, domEl('span', { class: 'dg-name' }, v.name));
-      } else if (shape) btn.innerHTML = renderDiagramSvg(shape, { size: 64, label: v.name });
+        if (v.recognized) btn.append(domEl('span', { class: 'dg-rec' }, 'riconosciuto'));
+      } else if (shape) { btn.innerHTML = renderDiagramSvg(shape, { size: 64, label: v.name }); if (v.recognized) btn.append(domEl('span', { class: 'dg-rec' }, 'riconosciuto')); }
       else btn.append(domEl('span', { class: 'dg-name' }, v.name), domEl('span', { class: 'dg-na' }, 'diagramma non disponibile'));
       voiceBtns.set(v.key, btn);
       col.append(btn);
@@ -203,26 +218,34 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
 
   // ---- the tab ----
   const bodyHolder = domEl('div', { class: 'body-holder tb-body' });
-  const probe = domEl('span', { class: 'tb-probe', 'aria-hidden': 'true' }, 'MMMMMMMMMMMMMMMMMMMM');
   const visibleParts = () => (partSel === 'all' ? tab.parts.map((_, i) => i) : [partSel]);
+  const fontScale = () => Math.min(TB_FONT_MAX, Math.max(TB_FONT_MIN, Number(song.view.fontScale) || 1));
+  const partColor = (pi) => `var(--c${TB_PART_COLORS[pi % TB_PART_COLORS.length]})`;
+  const rowsOf = (sec) => (sec.measures[0] && (sec.measures[0].rowCount || sec.measures[0].rows.length)) || 6;
 
   function buildBody() {
     domClear(bodyHolder);
     layouts = new Map();
     segEls = new Map();
+    colEls = new Map();
+    litCols = [];
     curKey = nextKey = null;
     lastCursor = '';
+    closeBubble();
     const guide = guideIndex();
     const multi = visibleParts().length > 1;
+    const arr = tabArrangement(song, guide);
     const containers = [];
     for (const pi of visibleParts()) {
       const part = tab.parts[pi];
-      const wrap = domEl('div', { class: 'tb-part', 'data-part': pi });
+      const wrap = domEl('div', { class: 'tb-part' + (multi && pi !== guide ? ' dim' : ''), 'data-part': pi, style: { '--pc': partColor(pi) } });
       if (multi) wrap.append(domEl('h2', { class: 'tb-part-title' }, part.label || part.name));
       part.sections.forEach((sec, si) => {
         const box = domEl('div', { class: 'tb-lines' });
+        const times = pi === guide ? arr.filter((k) => k === si).length : 0;
         const head = domEl('div', { class: 'sec-head', 'data-sec': si },
           domEl('span', { class: 'sec-title' }, tabSectionTitle(sec, si)),
+          times > 1 ? domEl('span', { class: 'sec-times', title: 'Si ripete nell’ordine di riproduzione' }, `×${times}`) : null,
           pi === guide ? domEl('button', { type: 'button', class: 'btn small sec-bpm', 'data-sec': si, onclick: () => openBpmEditor(sec, head) }, `♩ = ${formatBpm(tabSectionBpm(song, sec))}`) : null,
           pi === guide ? domEl('button', { type: 'button', class: 'btn small tb-loop', 'data-sec': si, onclick: () => startLoop(si) }, 'Loop') : null);
         const card = domEl('section', { class: 'sec tb-sec', 'data-part': pi, 'data-sec': si }, head, box);
@@ -231,64 +254,103 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
       });
       bodyHolder.append(wrap);
     }
-    // measure the width of a character and of the container, then fill the lines
     const first = containers[0];
     if (!first) {
       bodyHolder.append(domEl('p', { class: 'no-results' }, 'Nessuna battuta riconosciuta in questa tab.'));
       return;
     }
-    first.box.append(probe);
-    chw = probe.getBoundingClientRect().width / probe.textContent.length || 6.6;
-    const w = first.box.clientWidth;
-    probe.remove();
-    widthChars = Math.max(10, Math.floor(w / chw) - 0);
-    for (const { pi, si, box } of containers) fillSection(pi, si, box);
-    box0Style();
+    const w = Math.floor(first.box.clientWidth);
+    layoutWidth = w;
+    for (const { pi, si, box } of containers) fillSection(pi, si, box, w);
     paintLoopUi();
     refreshHighlight();
   }
-  function box0Style() { bodyHolder.style.setProperty('--chw', chw + 'px'); }
 
-  function fillSection(pi, si, box) {
+  const analysesOf = (sec) => sec.measures.map((m) => analyzeTabMeasure(m, { tuningMidi: tab.tuning && tab.tuning.midi, rowCount: m.rowCount || m.rows.length }));
+
+  function fillSection(pi, si, box, widthPx) {
     const sec = tab.parts[pi].sections[si];
-    const labels = tab.tuning && tab.tuning.notes ? tabRowLabels(sec.measures[0].rows.length, tab.tuning.notes) : null;
-    const lines = layoutTabMeasures(sec.measures, widthChars, { labels });
-    const lineEls = [];
-    lines.forEach((ln, li) => {
-      const lineEl = domEl('div', { class: 'tb-line', 'data-line': li });
-      const chordRow = domEl('div', { class: 'tb-chords' });
-      for (const c of ln.chords) {
-        const meas = sec.measures[c.m];
-        const chord = meas.chords[c.index];
-        chordRow.append(domEl('button', {
-          type: 'button',
-          class: 'tb-chord',
-          'data-chord': c.name,
-          'data-x': c.x,
-          style: { left: `calc(var(--chw) * ${c.x})`, '--cc': colorOf(c.name) },
-          onclick: () => openVoiceSheet({ name: c.name, shape: chord.shape, key: voiceKeyOf(chord) }),
-        }, c.name));
+    const scale = fontScale();
+    const logical = Math.max(160, Math.floor(widthPx / scale));
+    const rows = rowsOf(sec);
+    const letters = tabRowLabels(rows, tab.tuning && tab.tuning.notes);
+    const analyses = analysesOf(sec);
+    const layout = layoutTabStaff(sec.measures, analyses, { width: logical });
+    const sysEls = [];
+    layout.systems.forEach((sys, li) => {
+      const h = systemHeight(sys, rows);
+      const inner = domEl('div', { class: 'tb-sys', 'data-line': li, style: { width: logical + 'px', height: h + 'px', transform: scale === 1 ? '' : `scale(${scale})` } });
+      inner.innerHTML = renderSystemSvg(sys, sec.measures, analyses, { rows, letters, width: logical });
+      const lbls = domEl('div', { class: 'tb-lbls' });
+      for (const l of sys.labels) {
+        const meas = sec.measures[l.m];
+        const written = meas.chords.find((c) => c.name === l.name);
+        const voice = { name: l.name, shape: l.shape, key: l.key, recognized: l.recognized };
+        const btn = domEl('button', {
+          type: 'button', class: 'tb-chord' + (l.recognized ? ' rec' : ''), 'data-chord': l.name, 'data-x': String(Math.round(l.lx)),
+          'aria-label': `Accordo ${l.name}${l.recognized ? ' riconosciuto dalle note' : ''}`,
+          style: { left: l.lx + 'px', '--cc': colorOf(l.name) },
+          onclick: () => openVoiceSheet(written && written.shape && !l.recognized ? { name: l.name, shape: written.shape, key: voiceKeyOf(written) } : voice),
+        }, domEl('span', { class: 'tb-cn' }, l.name));
+        if (l.diagram && l.shape) { const dg = domEl('span', { class: 'tb-dg' }); dg.innerHTML = renderDiagramSvg(l.shape, { size: 28, fingers: false }); btn.append(dg); }
+        lbls.append(btn);
       }
-      lineEl.append(chordRow);
-      const rows = domEl('div', { class: 'tb-rows' });
-      ln.rows.forEach((r) => rows.append(domEl('div', { class: 'tb-row' }, r)));
-      lineEl.append(rows);
-      for (const sg of ln.segs) {
-        const key = `${pi}.${si}.${sg.m}`;
-        const hl = domEl('div', {
-          class: 'tb-hl',
-          'data-measure': sg.m,
-          style: { left: `calc(var(--chw) * ${sg.x0})`, width: `calc(var(--chw) * ${sg.to - sg.from + (sg.last ? 1 : 0)})` },
-          onclick: () => seekToMeasure(pi, si, sg.m),
-        });
-        lineEl.append(hl);
+      inner.prepend(lbls);
+      const wrapEl = domEl('div', { class: 'tb-syswrap', style: { height: h * scale + 'px' } }, inner);
+      box.append(wrapEl);
+      sysEls.push({ wrap: wrapEl, inner, h });
+      // the elements that light up, and the pieces of the measures
+      for (const g of inner.querySelectorAll('.tb-piece')) {
+        const key = `${pi}.${si}.${g.getAttribute('data-m')}`;
         if (!segEls.has(key)) segEls.set(key, []);
-        segEls.get(key).push({ hl, lineEl, line: li });
+        segEls.get(key).push({ hl: g });
       }
-      box.append(lineEl);
-      lineEls.push(lineEl);
+      for (const el of inner.querySelectorAll('.tb-col, .tb-stem')) {
+        const key = `${pi}.${si}.${el.getAttribute('data-m')}.${el.getAttribute('data-c')}`;
+        if (!colEls.has(key)) colEls.set(key, []);
+        colEls.get(key).push(el);
+      }
     });
-    layouts.set(`${pi}.${si}`, { lines, lineEls });
+    layouts.set(`${pi}.${si}`, { layout, sysEls, sec, analyses, letters, pi, si });
+  }
+
+  // a tap on a measure plays from there; a tap on a stroke shows its notes
+  bodyHolder.addEventListener('click', (e) => {
+    const t = e.target;
+    const hit = t.closest ? t.closest('.tb-hit') : null;
+    const sysEl = t.closest ? t.closest('.tb-sys') : null;
+    if (!sysEl) { closeBubble(); return; }
+    const card = sysEl.closest('.tb-sec');
+    const pi = Number(card.getAttribute('data-part'));
+    const si = Number(card.getAttribute('data-sec'));
+    if (hit) { openBubble(pi, si, sysEl, Number(hit.getAttribute('data-m')), Number(hit.getAttribute('data-c'))); return; }
+    closeBubble();
+    const piece = t.closest('.tb-piece');
+    if (piece) seekToMeasure(pi, si, Number(piece.getAttribute('data-m')));
+  });
+
+  function closeBubble() { if (bubble) { bubble.remove(); bubble = null; } }
+  function openBubble(pi, si, sysEl, m, ci) {
+    closeBubble();
+    const lay = layouts.get(`${pi}.${si}`);
+    if (!lay) return;
+    const item = lay.analyses[m].items[ci];
+    const sys = lay.layout.systems[Number(sysEl.getAttribute('data-line'))];
+    const pc = sys.pieces.find((q) => q.m === m && ci >= q.c0 && ci < q.c1);
+    const col = pc && pc.cols.find((c) => c.ci === ci);
+    if (!item || !col) return;
+    const name = item.chord ? item.chord.name : item.kind === 'muted' ? 'Colpo smorzato' : 'Note';
+    const logicalW = parseFloat(sysEl.style.width) || 300;
+    bubble = domEl('div', { class: 'tb-bubble', role: 'status' },
+      domEl('strong', null, name),
+      domEl('span', { class: 'tb-bub-dir' }, item.kind === 'chord' ? (item.dir === 'D' ? ' ↓ giù' : ' ↑ su') : ''),
+      domEl('div', { class: 'tb-bub-notes' }, strokeSummary(item, lay.letters)));
+    sysEl.append(bubble);
+    const bw = Math.min(logicalW - 8, bubble.offsetWidth || 160);
+    bubble.style.left = Math.max(4, Math.min(col.x - bw / 2, logicalW - bw - 4)) + 'px';
+    bubble.style.top = (staffTop(sys) - 4) + 'px';
+    clearTimeout(openBubble.t);
+    openBubble.t = setTimeout(closeBubble, 6000);
   }
 
   function seekToMeasure(pi, si, mi) {
@@ -317,23 +379,39 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
     for (const s of segEls.get(next) || []) if (next !== cur) s.hl.classList.add('next');
   }
   const keyOfEvent = (e) => (e ? `${guideIndex()}.${e.sectionRef}.${e.measureIndex}` : null);
-  function placeCursor(ev, x) {
+  // the pills and strokes of the sounding column light up
+  function lightColumns(ev, col) {
+    for (const el of litCols) el.classList.remove('on');
+    litCols = [];
+    if (!ev || col < 0) return;
+    const key = `${guideIndex()}.${ev.sectionRef}.${ev.measureIndex}.${col}`;
+    for (const el of colEls.get(key) || []) { el.classList.add('on'); litCols.push(el); }
+  }
+  // the soft band follows the time inside the measure (it glides between the columns)
+  function placeCursor(ev, progress) {
     const lay = layouts.get(`${guideIndex()}.${ev.sectionRef}`);
     if (!lay) return null;
-    const place = tabCursorPlace(lay.lines, ev.measureIndex, x);
+    const place = tabCursorPlace(lay.layout, ev.measureIndex, progress);
     if (!place) { cursorEl.remove(); return null; }
-    const lineEl = lay.lineEls[place.line];
-    if (cursorEl.parentNode !== lineEl) lineEl.append(cursorEl);
-    cursorEl.style.left = `calc(var(--chw) * ${place.col})`;
+    const se = lay.sysEls[place.system];
+    if (cursorEl.parentNode !== se.inner) {
+      const sys = lay.layout.systems[place.system];
+      cursorEl.style.top = (staffTop(sys) - 16) + 'px';
+      cursorEl.style.height = ((lay.letters.length - 1) * TAB_STAFF.stringGap + 32 + 36) + 'px';
+      se.inner.append(cursorEl);
+    }
+    cursorEl.style.transform = `translateX(${place.x.toFixed(1)}px)`;
     cursorEl.hidden = false;
-    return lineEl;
+    return se.wrap;
   }
-  function hideCursor() { cursorEl.remove(); lastCursor = ''; }
+  function hideCursor() { cursorEl.remove(); lastCursor = ''; lightColumns(null, -1); }
 
   // the sheet follows the cursor; a touch or a scroll of the user pauses it for a few seconds, then it comes back to the line
   let wantScroll = null;
-  function autoScroll(el) {
+  let wantRatio = 0.25;
+  function autoScroll(el, ratio = 0.25) {
     wantScroll = el;
+    wantRatio = ratio;
     flushScroll();
   }
   function flushScroll() {
@@ -342,7 +420,7 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
     wantScroll = null;
     if (!el.isConnected) return;
     const panelH = panel.el.getBoundingClientRect().height;
-    const target = el.getBoundingClientRect().top + window.scrollY - 0.25 * (window.innerHeight - panelH);
+    const target = el.getBoundingClientRect().top + window.scrollY - wantRatio * (window.innerHeight - panelH);
     window.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
   }
   const noteManualScroll = () => { manualScrollUntil = Date.now() + TB_SCROLL_PAUSE_MS; };
@@ -354,6 +432,18 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
     const m = measureOf(e);
     return m.chords.length ? m.chords[0].name : `Batt. ${e.measureIndex + 1}`;
   };
+
+  // chord recognized from the notes (no name written over the measure): at the stroke that sounds, or the first one of the measure
+  function recognizedAt(ev, col) {
+    const lay = layouts.get(`${guideIndex()}.${ev.sectionRef}`);
+    const an = lay ? lay.analyses[ev.measureIndex] : null;
+    if (!an || !an.runs.length) return null;
+    let it = col >= 0 ? an.items[col] : null;
+    if (!it || it.run < 0) it = an.items.slice(0, col >= 0 ? col : 0).reverse().find((q) => q.run >= 0) || an.items.find((q) => q.run >= 0) || null;
+    const run = it && it.run >= 0 ? an.runs[it.run] : null;
+    if (!run || run.written) return null;
+    return { name: run.name, key: run.name + '|' + (run.shape ? run.shape.frets.join('.') : run.frets.join('.')) };
+  }
 
   function onFrame(info) {
     gapp.player.state = info.state;
@@ -377,18 +467,20 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
       col = tabColumnAt(m, progress);
       chordNow = tabChordAt(m, progress);
     }
-    const key = `${info.state}|${eventIndex}|${info.beatIndex}|${info.countdown}|${chordNow ? chordNow.name : ''}`;
+    const recNow = ev && !chordNow ? recognizedAt(ev, col) : null;
+    const chordName = chordNow ? chordNow.name : recNow ? recNow.name : '';
+    const key = `${info.state}|${eventIndex}|${info.beatIndex}|${info.countdown}|${chordName}`;
     if (key !== lastFrameKey) {
       lastFrameKey = key;
       markMeasure(counting ? null : keyOfEvent(ev), keyOfEvent(nextEvent));
       const beat = info.beatIndex >= 0 ? timeline.beats[info.beatIndex] : null;
       const secIdx = (ev || startEv || timeline.events[0] || { sectionIndex: 0 }).sectionIndex;
       const tsec = timeline.sections[secIdx];
-      const label = ev ? (chordNow ? chordNow.name : `Batt. ${ev.measureIndex + 1}`) : undefined;
+      const label = ev ? (chordName || `Batt. ${ev.measureIndex + 1}`) : undefined;
       panel.update({
         state: info.state,
         countdown: info.countdown,
-        event: ev ? { ...ev, name: chordNow ? chordNow.name : ev.name } : null,
+        event: ev ? { ...ev, name: chordName || ev.name } : null,
         nextEvent,
         beatsLeft: ev && beat ? Math.max(0, ev.startBeat + ev.beats - beat.index) : 0,
         gap: null,
@@ -402,31 +494,39 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
         strumCell: -1,
         free: false,
       });
-      const guideHasChords = tabPartHasChords(tab.parts[guideIndex()]);
       const dp = diagramPartIndex();
       const sameSet = dp === null || dp === guideIndex();
       const keyOf = (c) => (c ? voiceKeyOf(c) : null);
+      const nextWritten = nextEvent ? tabChordAt(measureOf(nextEvent), 0) : null;
+      const nextRec = nextEvent && !nextWritten ? recognizedAt(nextEvent, 0) : null;
       sideNames = {
-        cur: !counting && chordNow && guideHasChords && sameSet ? keyOf(chordNow) : null,
-        next: nextEvent && guideHasChords && sameSet ? keyOf(tabChordAt(measureOf(nextEvent), 0)) : null,
+        cur: !counting && sameSet ? (chordNow ? keyOf(chordNow) : recNow ? recNow.key : null) : null,
+        next: nextEvent && sameSet ? (nextWritten ? keyOf(nextWritten) : nextRec ? nextRec.key : null) : null,
       };
       paintSideChords();
     }
     if (ev) {
       const cursorKey = `${eventIndex}|${col}`;
+      const moved = !lastCursor || lastCursor.split('|')[0] !== String(eventIndex);
+      const wrapEl = placeCursor(ev, progress);
       if (cursorKey !== lastCursor) {
-        const moved = !lastCursor || lastCursor.split('|')[0] !== String(eventIndex);
         lastCursor = cursorKey;
-        const m = measureOf(ev);
-        const x = col >= 0 ? m.columns[col].x : 0;
-        const lineEl = placeCursor(ev, x);
-        if (lineEl && moved) autoScroll(lineEl);
+        lightColumns(ev, col);
+        if (wrapEl && moved) {
+          // the line of the measure; in the last measure of a line the sheet already moves to show the next one
+          const lay = layouts.get(`${guideIndex()}.${ev.sectionRef}`);
+          const place = lay ? tabCursorPlace(lay.layout, ev.measureIndex, progress) : null;
+          const sys = lay && place ? lay.layout.systems[place.system] : null;
+          const lastOfLine = sys && sys.pieces[sys.pieces.length - 1].m === ev.measureIndex && sys.pieces[sys.pieces.length - 1].endsM;
+          const nextWrap = lay && place && lastOfLine ? (lay.sysEls[place.system + 1] || null) : null;
+          if (nextWrap) autoScroll(nextWrap.wrap, 0.3); else autoScroll(wrapEl);
+        }
       }
       panel.setProgress(progress);
     } else if (counting) {
       hideCursor();
       const el = nextEvent ? (segEls.get(keyOfEvent(nextEvent)) || [])[0] : null;
-      if (el && countScrolled !== info.startEvent) { countScrolled = info.startEvent; autoScroll(el.lineEl); }
+      if (el && countScrolled !== info.startEvent) { countScrolled = info.startEvent; autoScroll(el.hl.closest('.tb-syswrap') || el.hl); }
     }
   }
 
@@ -671,6 +771,16 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
     settingsHolder.append(domEl('div', { class: 'tb-settings' },
       domEl('h3', { class: 'tb-sub' }, 'Suono'),
       domEl('div', { class: 'tb-synth-row' }, synthBtn, domEl('label', { class: 'pp-vol-lbl' }, 'Volume', vol), clickBtn),
+      domEl('div', { class: 'set-row' },
+        domEl('span', null, 'Strumento'),
+        domEl('div', { class: 'seg-btns', role: 'group', 'aria-label': 'Suono della chitarra' },
+          INSTRUMENT_LIST.map((o) => domEl('button', {
+            type: 'button', class: 'btn inst-opt', id: 'btn-inst-' + o.id, 'data-inst': o.id, 'aria-pressed': String(instrument === o.id),
+            onclick: () => setInstrument(o.id),
+          }, o.label)))),
+      domEl('div', { class: 'set-row' },
+        domEl('button', { type: 'button', class: 'btn', id: 'btn-test-sound', onclick: () => testSound() }, 'Prova suono'),
+        domEl('span', { class: 'tb-note', id: 'test-sound-msg', role: 'status' }, '')),
       partChecks,
       domEl('h3', { class: 'tb-sub' }, 'Impostazioni'),
       domEl('div', { class: 'set-row' },
@@ -699,6 +809,40 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
     panel.setSynthState(synthOn);
     gapp.synth.on = synthOn;
     buildSettings();
+  }
+  function setInstrument(id) {
+    if (!isInstrument(id) || id === instrument) return;
+    instrument = id;
+    song.view.tabInstrument = id;
+    persist();
+    player.setSynthInstrument(id);
+    gapp.synth.instrument = id;
+    buildSettings();
+  }
+  // plays a chord and a short riff with the chosen timbre, on a context of its own (it works also when the play is stopped)
+  let testCtx = null;
+  let testEngine = null;
+  let testTimer = null;
+  function testSound() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const msg = document.getElementById('test-sound-msg');
+    if (!AC) { if (msg) msg.textContent = 'Audio non disponibile su questo dispositivo'; return; }
+    try {
+      if (!testCtx) testCtx = new AC();
+      if (testCtx.state !== 'running') testCtx.resume();
+      if (testEngine) testEngine.destroy();
+      testEngine = createSynthEngine(testCtx, { instrument });
+      testEngine.setVolume(synthVol);
+      const t0 = testCtx.currentTime + 0.08;
+      const plan = buildDemoPlan();
+      for (const n of plan) testEngine.play(n, t0 + n.startSec);
+      gapp.testSound = { instrument, notes: plan.length, at: Date.now() };
+      if (msg) msg.textContent = 'Suona un accordo e un giro di note…';
+      clearTimeout(testTimer);
+      testTimer = setTimeout(() => { if (msg) msg.textContent = ''; }, 5000);
+    } catch (err) {
+      if (msg) msg.textContent = 'Non riesco a suonare: ' + err.message;
+    }
   }
   function setVolume(v) {
     synthVol = Math.min(1, Math.max(0, v));
@@ -823,29 +967,6 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
     screen.style.setProperty('--side-h', Math.max(120, window.innerHeight - ph - tb - 8) + 'px');
   }
 
-  // the lines are laid out again when the width of a line (in characters) changes
-  let relayoutTimer = null;
-  function relayout(force = true) {
-    if (relayoutTimer !== null) clearTimeout(relayoutTimer);
-    relayoutTimer = setTimeout(() => {
-      relayoutTimer = null;
-      if (!force) {
-        const box = bodyHolder.querySelector('.tb-lines');
-        if (box && Math.floor(box.clientWidth / chw) === widthChars) return;
-      }
-      buildBody();
-      rebuildTimeline();
-    }, 30);
-  }
-  let resizeObs = null;
-  const onResize = () => { syncPad(); relayout(false); };
-  if (typeof ResizeObserver === 'function') {
-    resizeObs = new ResizeObserver(onResize);
-    resizeObs.observe(panel.el);
-    resizeObs.observe(bodyHolder);
-  }
-  window.addEventListener('resize', onResize);
-
   applyTheme(song.view.theme);
   paintTheme();
   buildPartRow();
@@ -863,6 +984,9 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
   tbActive = {
     destroy() {
       player.destroy();
+      if (testEngine) testEngine.destroy();
+      if (testCtx) { try { testCtx.close(); } catch { /* ignore */ } }
+      closeBubble();
       if (relayoutTimer !== null) clearTimeout(relayoutTimer);
       if (resizeObs) resizeObs.disconnect();
       window.removeEventListener('resize', onResize);
