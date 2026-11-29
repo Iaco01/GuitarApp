@@ -648,3 +648,7 @@ h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
 .tb-chk input { width: 22px; min-height: 22px; }
 .screen.tab { --dgw: clamp(104px, 28vw, 460px); }
 @media (min-width: 768px) and (min-height: 600px) { .screen.tab { --dgw: clamp(200px, 26vw, 420px); } }
+
+/* round 16: loading of the recorded guitar samples */
+.snd-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 8px; }
+.snd-bar { width: 140px; height: 8px; accent-color: var(--accent); }

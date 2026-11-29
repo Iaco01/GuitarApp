@@ -10,6 +10,62 @@ const SV_MAX_VOICES = 30;
 
 const dbOfQ = (q) => 20 * Math.log10(Math.max(0.01, q));
 
+function svFilterNode(ctx, sec) {
+  const f = ctx.createBiquadFilter();
+  f.type = sec.type;
+  f.frequency.value = Math.min(sec.f, ctx.sampleRate * 0.45);
+  if (sec.type === 'peaking') { f.Q.value = sec.q || 1; f.gain.value = sec.gain || 0; } else if (sec.type === 'highshelf') f.gain.value = sec.gain || 0;
+  else f.Q.value = dbOfQ(sec.q || 0.7);
+  return f;
+}
+
+// The bus of an instrument as Web Audio nodes (shared by the synth and the sampler): input -> [pre filter] -> [input gain ->
+// saturation] -> cabinet -> dry + reverb -> `dest`. `bus`: { pre, drive, cab, reverb, level } (see guitarsynth.js); `irCache`: Map of the
+// impulse responses by `irKey`. Returns { input, nodes } (the nodes, to disconnect them).
+export function createVoiceBus(ctx, bus, dest, irCache, irKey) {
+  const nodes = [];
+  const input = ctx.createGain();
+  nodes.push(input);
+  let tail = input;
+  const chain = (node) => { tail.connect(node); tail = node; nodes.push(node); };
+  if (bus.pre) chain(svFilterNode(ctx, bus.pre));
+  if (bus.drive) {
+    const pre = ctx.createGain();
+    pre.gain.value = bus.drive.pre;
+    chain(pre);
+    const ws = ctx.createWaveShaper();
+    ws.curve = ampCurve(bus.drive);
+    ws.oversample = '4x';
+    chain(ws);
+  }
+  for (const sec of bus.cab) chain(svFilterNode(ctx, sec));
+  const dry = ctx.createGain();
+  const mix = bus.reverb ? bus.reverb.mix : 0;
+  dry.gain.value = (1 - mix * 0.5) * bus.level;
+  tail.connect(dry);
+  dry.connect(dest);
+  nodes.push(dry);
+  if (bus.reverb) {
+    let ir = irCache.get(irKey);
+    if (!ir) {
+      const data = reverbImpulse(ctx.sampleRate, bus.reverb.seconds, bus.reverb.damp);
+      ir = ctx.createBuffer(1, data.length, ctx.sampleRate);
+      ir.getChannelData(0).set(data);
+      irCache.set(irKey, ir);
+    }
+    const conv = ctx.createConvolver();
+    conv.normalize = false;
+    conv.buffer = ir;
+    const wet = ctx.createGain();
+    wet.gain.value = mix * bus.level;
+    tail.connect(conv);
+    conv.connect(wet);
+    wet.connect(dest);
+    nodes.push(conv, wet);
+  }
+  return { input, nodes };
+}
+
 // engine: { play(note, when), silence(futureOnly), setVolume(v), setInstrument(id), prewarm(notes), destroy() } on the context `ctx`.
 export function createSynthEngine(ctx, { instrument = DEFAULT_INSTRUMENT } = {}) {
   const master = ctx.createGain();
@@ -30,60 +86,12 @@ export function createSynthEngine(ctx, { instrument = DEFAULT_INSTRUMENT } = {})
   let warmTimer = null;
   const irCache = new Map();
 
-  function filterNode(sec) {
-    const f = ctx.createBiquadFilter();
-    f.type = sec.type;
-    f.frequency.value = Math.min(sec.f, ctx.sampleRate * 0.45);
-    if (sec.type === 'peaking') { f.Q.value = sec.q || 1; f.gain.value = sec.gain || 0; } else if (sec.type === 'highshelf') f.gain.value = sec.gain || 0;
-    else f.Q.value = dbOfQ(sec.q || 0.7);
-    return f;
-  }
-
   // the amp and the room of the instrument: busIn -> [pre filter] -> [input gain -> saturation] -> cabinet -> dry + reverb -> master
   function buildBus() {
     for (const n of busNodes) { try { n.disconnect(); } catch { /* ignore */ } }
-    busNodes = [];
-    const bus = instrumentOf(current).bus;
-    busIn = ctx.createGain();
-    busNodes.push(busIn);
-    let tail = busIn;
-    const chain = (node) => { tail.connect(node); tail = node; busNodes.push(node); };
-    if (bus.pre) chain(filterNode(bus.pre));
-    if (bus.drive) {
-      const pre = ctx.createGain();
-      pre.gain.value = bus.drive.pre;
-      chain(pre);
-      const ws = ctx.createWaveShaper();
-      ws.curve = ampCurve(bus.drive);
-      ws.oversample = '4x';
-      chain(ws);
-    }
-    for (const sec of bus.cab) chain(filterNode(sec));
-    const dry = ctx.createGain();
-    const mix = bus.reverb ? bus.reverb.mix : 0;
-    dry.gain.value = (1 - mix * 0.5) * bus.level;
-    tail.connect(dry);
-    dry.connect(master);
-    busNodes.push(dry);
-    if (bus.reverb) {
-      const key = current;
-      let ir = irCache.get(key);
-      if (!ir) {
-        const data = reverbImpulse(ctx.sampleRate, bus.reverb.seconds, bus.reverb.damp);
-        ir = ctx.createBuffer(1, data.length, ctx.sampleRate);
-        ir.getChannelData(0).set(data);
-        irCache.set(key, ir);
-      }
-      const conv = ctx.createConvolver();
-      conv.normalize = false;
-      conv.buffer = ir;
-      const wet = ctx.createGain();
-      wet.gain.value = mix * bus.level;
-      tail.connect(conv);
-      conv.connect(wet);
-      wet.connect(master);
-      busNodes.push(conv, wet);
-    }
+    const made = createVoiceBus(ctx, instrumentOf(current).bus, master, irCache, current);
+    busIn = made.input;
+    busNodes = made.nodes;
   }
   buildBus();
 

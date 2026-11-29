@@ -7,9 +7,10 @@ import { saveSong, deleteSong, getDevice, saveDevice } from '../storage.js';
 import { createPlayer } from '../player.js';
 import { createPlayPanel } from './playpanel.js';
 import { applyTheme } from './songview.js';
-import { createSynthEngine } from '../synthvoice.js';
+import { createGuitarEngine } from '../samplevoice.js';
+import { openCredits } from './credits.js';
 import { buildNotePlan, buildDemoPlan } from '../tabsynth.js';
-import { INSTRUMENT_LIST, DEFAULT_INSTRUMENT, isInstrument } from '../guitarsynth.js';
+import { SOUND_LIST, DEFAULT_SOUND, isSound } from '../samples.js';
 import { analyzeTabMeasure, tabRecognizedVoices } from '../chordrec.js';
 import { renderSystemSvg, strokeSummary } from '../tabdraw.js';
 import { renderDiagramSvg } from '../diagram.js';
@@ -81,17 +82,18 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
   let timeline = buildTabTimeline(song, { speed, guide: guideIndex() });
   const gapp = { player: { state: 'stopped', timeSec: 0, eventIndex: -1, beatIndex: -1 }, timeline, tab: { part: partSel, guide: guideIndex() }, synth: { on: true, volume: 0.8, click: false, capo: 0, instrument: 'clean' } };
   window.__gapp = gapp;
+  gapp.engineStats = () => player.synthStats();
 
   const onNotice = (text) => { if (!song.view.wakeNoticeClosed && panel) panel.showNotice(text); };
   // the synth guitar plays the tab (it takes the place of the recording); the click is optional and off by default
   let synthOn = song.view.synthOn !== false;
   let synthVol = Number.isFinite(song.view.synthVolume) ? Math.min(1, Math.max(0, song.view.synthVolume)) : 0.8;
   let clickOn = song.view.tabClick === true;
-  const player = createPlayer({ timeline, timeSignature: song.timeSignature, onFrame: (info) => onFrame(info), onState: (st) => onState(st), onNotice, synth: { create: createSynthEngine } });
+  const player = createPlayer({ timeline, timeSignature: song.timeSignature, onFrame: (info) => onFrame(info), onState: (st) => onState(st), onNotice, synth: { create: (c) => createGuitarEngine(c, { onStatus: onSoundStatus }) } });
   player.setMetronome(clickOn);
   player.setSynth(synthOn);
   player.setSynthVolume(synthVol);
-  let instrument = isInstrument(song.view.tabInstrument) ? song.view.tabInstrument : DEFAULT_INSTRUMENT;
+  let instrument = isSound(song.view.tabInstrument) ? song.view.tabInstrument : DEFAULT_SOUND;
   player.setSynthInstrument(instrument);
   const synthParts = () => {
     if (partSel !== 'all') return [partSel];
@@ -114,6 +116,32 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
     lastFrameKey = '';
     lastCursor = '';
     if (player.getState() === 'stopped') idlePanel();
+  }
+
+  // loading of the recorded samples (samplevoice.js): a small bar in the sound settings and a notice on the play panel
+  let soundState = { state: 'idle', done: 0, total: 0 };
+  let soundNotice = false;
+  function paintSoundStatus() {
+    const el = document.getElementById('sound-status');
+    if (!el) return;
+    const st = soundState;
+    domClear(el);
+    el.hidden = st.state === 'idle';
+    if (st.state === 'loading') {
+      el.append(domEl('span', null, st.total ? `Suono in caricamento… ${st.done}/${st.total}` : 'Suono in caricamento…'),
+        domEl('progress', { class: 'snd-bar', max: String(Math.max(1, st.total)), value: String(st.done), 'aria-label': 'Caricamento del suono' }));
+    } else if (st.state === 'ready') {
+      el.append(domEl('span', null, st.fromCache ? 'Suono pronto (dalla memoria del telefono, anche senza rete)' : 'Suono pronto'));
+    } else if (st.state === 'failed') {
+      el.append(domEl('span', null, 'Non riesco a caricare le registrazioni: suona la chitarra sintetica.'));
+    }
+  }
+  function onSoundStatus(e) {
+    soundState = e;
+    gapp.sound = { state: e.state, instrument: e.instrument, set: e.set, done: e.done, total: e.total, ms: e.ms, bytes: e.bytes, fromCache: e.fromCache, memoryBytes: e.memoryBytes, error: e.error };
+    paintSoundStatus();
+    if (typeof panel === 'undefined' || !panel) return;
+    if (e.state === 'loading') { panel.showNotice('Suono in caricamento…'); soundNotice = true; } else if (e.state === 'failed') { panel.showNotice('Non riesco a caricare le registrazioni: suona la chitarra sintetica.'); soundNotice = true; } else if (soundNotice) { panel.showNotice(''); soundNotice = false; }
   }
 
   // ---- voices (chord diagrams as written in the tab) ----
@@ -774,13 +802,15 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
       domEl('div', { class: 'set-row' },
         domEl('span', null, 'Strumento'),
         domEl('div', { class: 'seg-btns', role: 'group', 'aria-label': 'Suono della chitarra' },
-          INSTRUMENT_LIST.map((o) => domEl('button', {
+          SOUND_LIST.map((o) => domEl('button', {
             type: 'button', class: 'btn inst-opt', id: 'btn-inst-' + o.id, 'data-inst': o.id, 'aria-pressed': String(instrument === o.id),
             onclick: () => setInstrument(o.id),
           }, o.label)))),
       domEl('div', { class: 'set-row' },
         domEl('button', { type: 'button', class: 'btn', id: 'btn-test-sound', onclick: () => testSound() }, 'Prova suono'),
+        domEl('button', { type: 'button', class: 'btn', id: 'btn-credits', onclick: () => openCredits() }, 'Crediti'),
         domEl('span', { class: 'tb-note', id: 'test-sound-msg', role: 'status' }, '')),
+      domEl('div', { class: 'tb-note snd-status', id: 'sound-status', role: 'status', hidden: true }),
       partChecks,
       domEl('h3', { class: 'tb-sub' }, 'Impostazioni'),
       domEl('div', { class: 'set-row' },
@@ -800,6 +830,7 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
       domEl('div', { class: 'set-row' },
         domEl('span', null, 'Tono'),
         domEl('span', { class: 'tb-note' }, 'La tab scrive i tasti da premere: non si trasporta. Il capotasto è solo un’informazione.'))));
+    paintSoundStatus();
   }
   function setSynth(on) {
     synthOn = !!on;
@@ -811,7 +842,7 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
     buildSettings();
   }
   function setInstrument(id) {
-    if (!isInstrument(id) || id === instrument) return;
+    if (!isSound(id) || id === instrument) return;
     instrument = id;
     song.view.tabInstrument = id;
     persist();
@@ -823,20 +854,27 @@ export function showTabScreen(root, song, { onBack, onDeleted }) {
   let testCtx = null;
   let testEngine = null;
   let testTimer = null;
-  function testSound() {
+  async function testSound() {
     const AC = window.AudioContext || window.webkitAudioContext;
     const msg = document.getElementById('test-sound-msg');
     if (!AC) { if (msg) msg.textContent = 'Audio non disponibile su questo dispositivo'; return; }
     try {
       if (!testCtx) testCtx = new AC();
       if (testCtx.state !== 'running') testCtx.resume();
-      if (testEngine) testEngine.destroy();
-      testEngine = createSynthEngine(testCtx, { instrument });
-      testEngine.setVolume(synthVol);
+      if (!testEngine) {
+        testEngine = createGuitarEngine(testCtx, { instrument, onStatus: onSoundStatus });
+        testEngine.setVolume(synthVol);
+      } else {
+        testEngine.silence(false);
+        testEngine.setInstrument(instrument);
+        testEngine.setVolume(synthVol);
+      }
+      if (msg) msg.textContent = 'Suono in caricamento…';
+      const mode = await testEngine.ready();
       const t0 = testCtx.currentTime + 0.08;
       const plan = buildDemoPlan();
       for (const n of plan) testEngine.play(n, t0 + n.startSec);
-      gapp.testSound = { instrument, notes: plan.length, at: Date.now() };
+      gapp.testSound = { instrument, notes: plan.length, mode, at: Date.now() };
       if (msg) msg.textContent = 'Suona un accordo e un giro di note…';
       clearTimeout(testTimer);
       testTimer = setTimeout(() => { if (msg) msg.textContent = ''; }, 5000);

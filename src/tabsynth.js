@@ -63,7 +63,7 @@ export function buildNotePlan(song, timeline, { guide = song.tab.guide, parts = 
         if (up) stack = stack.slice().reverse();
         const rnd = human ? hrand(ev.startBeat * 131 + ci * 17 + pi * 7 + ev.measureIndex) : null;
         const jitter = rnd ? rnd() * 0.004 : 0;
-        const stagger = !human ? SYNTH_STAGGER_SEC : up ? 0.0065 : 0.0105 + (rnd() + 1) * 0.0015;
+        const stagger = !human ? SYNTH_STAGGER_SEC : up ? 0.008 + (rnd() + 1) * 0.0015 : 0.0105 + (rnd() + 1) * 0.0025;
         stack.forEach((n, k) => {
           const midi = tabNoteMidi(tuning, rowCount, n.string, capo, n.fret === null ? 0 : n.fret);
           let vel = 0.9 / Math.sqrt(stack.length);
@@ -135,7 +135,7 @@ export function buildDemoPlan() {
   const plan = [];
   const hz = midiToHz;
   const add = (startSec, endSec, midi, vel, extra = {}) => plan.push({ startSec, endSec, hz: hz(midi), midi, vel, string: 0, part: 0, tech: '', pre: false, glide: null, legato: false, mute: false, vibrato: false, damp: false, ...extra });
-  [45, 52, 57, 60, 64].forEach((m, i) => add(i * 0.012, 1.7, m, 0.62 - i * 0.03));
+  [45, 52, 57, 60, 64].forEach((m, i) => add(i * (0.0105 + (i % 2) * 0.003), 1.7, m, 0.62 - i * 0.03));
   // a riff on A minor pentatonic: A3 C4 D4 E4 . D4 C4 A3
   [[1.9, 57], [2.15, 60], [2.4, 62], [2.65, 64], [3.0, 62], [3.25, 60], [3.5, 57]].forEach(([t, m], i, a) => add(t, i + 1 < a.length ? a[i + 1][0] : t + 0.9, m, 0.8, { damp: i + 1 < a.length }));
   return plan;

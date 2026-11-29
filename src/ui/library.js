@@ -6,6 +6,7 @@ import { buildDiagnostics } from '../diagnostics.js';
 import { filterLibrary, sortLibrary, SORT_MODES, buildExport, exportFileName, parseExport, planImport, applyImport } from '../libio.js';
 import { choiceDialog } from './dialog.js';
 import { openCalibration } from './calibrate.js';
+import { openCredits } from './credits.js';
 import { audioStoreDelete, audioStoreHas, audioStoreTotals, audioStoreQuota } from '../audiostore.js';
 
 const MONTHS_IT = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
@@ -320,7 +321,9 @@ export function showLibraryScreen(root, { onImportFile, onPasteTab = null, messa
     domEl('div', { class: 'row' }, domEl('button', { type: 'button', class: 'btn', id: 'btn-diag', onclick: exportDiagnostics }, 'Informazioni tecniche')),
     domEl('p', { class: 'muted small' }, 'Un file con i dati tecnici del telefono e della riproduzione (nessun testo del brano), da mandare a chi cura l’app.'),
     diagMsg,
-    diagOut);
+    diagOut,
+    domEl('div', { class: 'row' }, domEl('button', { type: 'button', class: 'btn', id: 'btn-credits', onclick: () => openCredits() }, 'Crediti')),
+    domEl('p', { class: 'muted small' }, 'Le registrazioni di chitarra usate per il suono e la loro licenza.'));
 
   const empty = domEl('section', { class: 'empty' },
     domEl('h2', null, 'Nessun brano ancora'),

@@ -303,6 +303,10 @@ export function createPlayer({ timeline, timeSignature = [4, 4], onFrame, onStat
         if (engine.setInstrument) engine.setInstrument(instrumentWanted);
         if (engine.prewarm) engine.prewarm(notePlan);
       }
+      // a sampled engine downloads its recordings the first time: wait for them (the notes use the synth if they cannot be loaded)
+      if (usingAudio && engine && engine.ready && synthOn && notePlan.length) {
+        await engine.ready();
+      }
     } catch {
       usingAudio = false;
     }
@@ -391,6 +395,8 @@ export function createPlayer({ timeline, timeSignature = [4, 4], onFrame, onStat
       if (!synthOn) { noteCore = null; if (engine) engine.silence(false); return; }
       if (state === 'playing') makeNoteCore(position() + 0.001, offset, anchor);
     },
+    // numbers of the engine (mode, notes played, voices alive), for the checks
+    synthStats() { return engine && engine.stats ? engine.stats() : null; },
     setSynthVolume(v) { if (engine) engine.setVolume(v); volumeWanted = v; },
     // The timbre of the synth guitar (guitarsynth.js): applied now, or when the engine is created.
     setSynthInstrument(id) { instrumentWanted = id; if (engine && engine.setInstrument) engine.setInstrument(id); },
