@@ -72,6 +72,6 @@ Richiesta esplicita sull'interfaccia: **deve essere semplice e immediata**. L'us
 
 ## Lasciato all'implementatore
 - Dettagli grafici entro lo stile dell'app.
-- Il modello dati esatto, con migrazione e `kind: 'chords'`.
+- Il modello dati esatto, con migrazione e `kind: 'sheet'`. `'chords'` indica già le canzoni ad accordi.
 - Come si mostra la posizione (numero del tasto di partenza) nel diagramma.
 - I gesti precisi del trascinamento per il barré, purché non si confondano con lo scorrimento del manico.
