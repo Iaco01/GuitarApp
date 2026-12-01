@@ -321,6 +321,18 @@ export function removeChord(song, index) {
   return withChords(song, song.sheet.chords.filter((_, i) => i !== index));
 }
 
+export const SHEET_COLS_MIN = 2;
+export const SHEET_COLS_MAX = 6;
+export const SHEET_COLS_DEFAULT = 2;
+// Cards per row on a phone (2..6), saved with the sheet; wider screens show a few more.
+export const sheetCols = (song) => {
+  const n = song && song.sheet ? song.sheet.cols : undefined;
+  return Number.isInteger(n) && n >= SHEET_COLS_MIN && n <= SHEET_COLS_MAX ? n : SHEET_COLS_DEFAULT;
+};
+export function setSheetCols(song, n) {
+  return { ...song, sheet: { ...song.sheet, cols: Math.min(SHEET_COLS_MAX, Math.max(SHEET_COLS_MIN, Math.round(n) || SHEET_COLS_DEFAULT)) } };
+}
+
 export function setSheetCapo(song, capo) {
   return { ...song, sheet: { ...song.sheet, capo: Math.min(12, Math.max(0, capo)) } };
 }

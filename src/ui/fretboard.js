@@ -11,8 +11,8 @@ const FB_MOVE_PX = 10;
 const FB_STRING_NAMES = ['Mi basso', 'La', 'Re', 'Sol', 'Si', 'Mi cantino'];
 const FB_STRING_LETTERS = ['Mi', 'La', 'Re', 'Sol', 'Si', 'Mi']; // same notation as the labels above (the UI is Italian)
 const FB_NOTICE_MS = 4000;
-const FB_INLAYS = [3, 5, 7, 9, 12, 15];
-const FB_HELP = 'Tocca un tasto per il dito · trascina lungo un tasto per il barré · ○/× sopra: corda vuota o muta';
+const FB_INLAYS = [3, 5, 7, 9, 12, 15, 17, 19, 21, 24, 27]; // real frets with a dot; 12 and 24 have two
+const FB_HELP = 'Tocca un tasto per il dito · trascina lungo un tasto per il barré · ○/× sopra: corda vuota o muta · i numeri sono i tasti veri del manico';
 const FB_UNDO_MAX = 60;
 const FB_UNDO_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>';
 const FB_PLAY_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
@@ -72,6 +72,11 @@ export function openFretboard({ song, index = null, startChord = null, audio, on
     cur = setSheetCapo(cur, next);
     onChange(cur);
     paint();
+    showCapo();
+  }
+  // brings the capo bar (just under the strip of open strings) into view
+  function showCapo() {
+    scroller.scrollTop = capo() > 0 ? Math.max(0, (capo() - 1) * rowPx()) : 0;
   }
 
   // ---- sound ----
@@ -116,19 +121,36 @@ export function openFretboard({ song, index = null, startChord = null, audio, on
   const head = domEl('div', { class: 'fb-head' }, domEl('div', { class: 'fb-marks' }, marks), band);
 
   const board = domEl('div', { class: 'fb-board', id: 'fb-board', 'aria-label': 'Manico: tocca una casella per mettere un dito' });
-  for (let s = 0; s < 6; s++) board.append(domEl('span', { class: 'fb-str', style: { '--s': String(s) } }));
-  for (let f = 1; f <= SHEET_MAX_FRET; f++) {
-    board.append(domEl('span', { class: 'fb-num' + (FB_INLAYS.includes(f) ? ' inlay' : ''), style: { '--fr': String(f - 1) } }, String(f)));
-    if (FB_INLAYS.includes(f)) {
-      for (const x of f === 12 ? [2, 4] : [3]) board.append(domEl('span', { class: 'fb-inlay', style: { '--fr': String(f - 1), '--x': String(x) } }));
-    }
-  }
   const dotsEl = domEl('div', { class: 'fb-dots', id: 'fb-dots' });
   const press = domEl('span', { class: 'fb-press', hidden: true });
   const ghost = domEl('span', { class: 'fb-barre ghost', hidden: true });
-  board.append(dotsEl, press, ghost);
+  const deadEl = domEl('span', { class: 'fb-dead', id: 'fb-dead', hidden: true });
+  const capoBar = domEl('span', { class: 'fb-capobar', id: 'fb-capobar', hidden: true });
+  // The neck is drawn in REAL frets: with a capo on the Nth fret the rows above it are switched off and the bar sits on row N.
+  // Everything at or below the capo is relative to it (what is stored), the row numbers are the real ones.
+  let builtFor = -1;
+  const rows = () => capo() + SHEET_MAX_FRET;
+  function buildBoard() {
+    if (builtFor === capo()) return;
+    builtFor = capo();
+    domClear(board);
+    board.style.setProperty('--rows', String(rows()));
+    board.style.setProperty('--cap', String(capo()));
+    for (let s = 0; s < 6; s++) board.append(domEl('span', { class: 'fb-str', style: { '--s': String(s) } }));
+    for (let f = 1; f <= rows(); f++) {
+      board.append(domEl('span', { class: 'fb-num' + (FB_INLAYS.includes(f) ? ' inlay' : '') + (f <= capo() ? ' off' : ''), style: { '--fr': String(f - 1) } }, String(f)));
+      if (FB_INLAYS.includes(f) && f > capo()) {
+        for (const x of f === 12 || f === 24 ? [2, 4] : [3]) board.append(domEl('span', { class: 'fb-inlay', style: { '--fr': String(f - 1), '--x': String(x) } }));
+      }
+    }
+    board.append(deadEl, capoBar, dotsEl, press, ghost);
+    deadEl.hidden = capo() < 2;
+    capoBar.hidden = capo() < 1;
+    capoBar.textContent = capo() > 0 ? `Capo ${capo()}°` : '';
+  }
   const notice = domEl('div', { class: 'fb-notice', id: 'fb-notice', role: 'status', hidden: true });
   const scroller = domEl('div', { class: 'fb-scroll', id: 'fb-scroll' }, domEl('div', { class: 'fb-inner' }, head, board));
+  const rowPx = () => parseFloat(getComputedStyle(board).getPropertyValue('--row')) || 44;
 
   const capoMinus = domEl('button', { type: 'button', class: 'btn icon', id: 'fb-capo-minus', 'aria-label': 'Capo più basso', onclick: () => stepCapo(-1) }, '−');
   const capoPlus = domEl('button', { type: 'button', class: 'btn icon', id: 'fb-capo-plus', 'aria-label': 'Capo più alto', onclick: () => stepCapo(1) }, '+');
@@ -149,13 +171,14 @@ export function openFretboard({ song, index = null, startChord = null, audio, on
   function paint() {
     const lab = chordLabel(chord, capo());
     const blank = fbBlank(chord) && idx === null;
-    prev.innerHTML = renderDiagramSvg(chordShape(chord), { size: 64, fingers: true });
+    buildBoard();
+    prev.innerHTML = renderDiagramSvg(chordShape(chord), { size: 64, fingers: true, capo: capo() });
     if (!editingName) {
       nameBtn.textContent = blank ? 'Tocca il manico' : lab.name;
       nameBtn.classList.toggle('unnamed', blank || lab.name === '?');
       nameBtn.setAttribute('aria-label', blank ? 'Nessun accordo ancora' : `Nome: ${lab.name}. Tocca per scriverlo a mano`);
     }
-    soundsEl.textContent = !blank && lab.sounds ? 'suona ' + lab.sounds : !blank && lab.name === '?' ? 'Nome non riconosciuto: tocca per scriverlo' : '';
+    soundsEl.textContent = blank ? '' : lab.shape ? 'forma di ' + lab.shape : lab.interval ? lab.interval : lab.name === '?' ? 'Nessuna nota: tocca per scrivere il nome' : '';
     autoBtn.hidden = chord.nameAuto || editingName;
     capoLabel.textContent = capo() > 0 ? `Capo ${capo()}°` : 'Senza capo';
     capoMinus.disabled = capo() <= 0;
@@ -168,23 +191,23 @@ export function openFretboard({ song, index = null, startChord = null, audio, on
       m.classList.toggle('open', f === 0);
       m.innerHTML = '';
       m.append(domEl('span', { class: 'fb-mk' }, f === 'x' ? '×' : f === 0 ? '○' : ''), domEl('span', { class: 'fb-sl' }, FB_STRING_LETTERS[s]));
-      m.setAttribute('aria-label', `Corda ${FB_STRING_NAMES[s]}: ${f === 'x' ? 'muta' : f === 0 ? 'vuota' : 'tasto ' + f}. Tocca per ${f === 'x' ? 'suonarla vuota' : 'metterla muta'}`);
+      m.setAttribute('aria-label', `Corda ${FB_STRING_NAMES[s]}: ${f === 'x' ? 'muta' : f === 0 ? 'vuota' : 'tasto ' + (f + capo())}. Tocca per ${f === 'x' ? 'suonarla vuota' : 'metterla muta'}`);
     });
-    band.className = 'fb-band' + (capo() > 0 ? ' capo' : '');
-    band.textContent = capo() > 0 ? `Capo ${capo()}° tasto` : '';
+    band.className = 'fb-band';
+    band.textContent = '';
     // fingers and barre
     dotsEl.innerHTML = '';
     const b = chord.barre;
     const changed = (s, f, n) => !shown || shown.frets[s] !== f || shown.fingers[s] !== n || (shown.barre ? JSON.stringify(shown.barre) : '') !== (b ? JSON.stringify(b) : '');
     if (b) {
-      const el = domEl('span', { class: 'fb-barre' + (changed(b.from, b.fret, 1) ? ' pop' : ''), 'data-fret': String(b.fret), style: { '--fr': String(b.fret - 1), '--a': String(b.from), '--n': String(b.to - b.from) } }, domEl('span', null, '1'));
+      const el = domEl('span', { class: 'fb-barre' + (changed(b.from, b.fret, 1) ? ' pop' : ''), 'data-fret': String(b.fret), style: { '--fr': String(b.fret - 1 + capo()), '--a': String(b.from), '--n': String(b.to - b.from) } }, domEl('span', null, '1'));
       dotsEl.append(el);
     }
     chord.frets.forEach((f, s) => {
       if (f === 'x' || f === 0) return;
       if (b && f === b.fret && s >= b.from && s <= b.to) return;
       const n = chord.fingers[s];
-      dotsEl.append(domEl('span', { class: 'fb-dot' + (changed(s, f, n) ? ' pop' : ''), 'data-s': String(s), 'data-fret': String(f), style: { '--fr': String(f - 1), '--s': String(s) } }, n ? String(n) : ''));
+      dotsEl.append(domEl('span', { class: 'fb-dot' + (changed(s, f, n) ? ' pop' : ''), 'data-s': String(s), 'data-fret': String(f), style: { '--fr': String(f - 1 + capo()), '--s': String(s) } }, n ? String(n) : ''));
     });
     shown = { frets: chord.frets.slice(), fingers: chord.fingers.slice(), barre: b ? { ...b } : null };
   }
@@ -245,17 +268,18 @@ export function openFretboard({ song, index = null, startChord = null, audio, on
   }
   const geom = () => {
     const r = board.getBoundingClientRect();
-    const row = r.height / SHEET_MAX_FRET;
+    const row = r.height / rows();
     return { r, row, colW: r.width / 6 };
   };
   const colAt = (g, x) => Math.min(5, Math.max(0, Math.floor((x - g.r.left) / g.colW)));
-  const rowAt = (g, y) => Math.min(SHEET_MAX_FRET - 1, Math.max(0, Math.floor((y - g.r.top) / g.row)));
+  const rowAt = (g, y) => Math.min(rows() - 1, Math.max(0, Math.floor((y - g.r.top) / g.row)));
 
   let st = null;
   function hidePress() { press.hidden = true; ghost.hidden = true; }
   board.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const g = geom();
+    if (rowAt(g, e.clientY) + 1 <= capo()) return; // at or above the capo nothing can be pressed
     st = { pid: e.pointerId, x0: e.clientX, y0: e.clientY, col: colAt(g, e.clientX), row: rowAt(g, e.clientY), barre: false, cur: colAt(g, e.clientX) };
     press.style.setProperty('--fr', String(st.row));
     press.style.setProperty('--s', String(st.col));
@@ -287,8 +311,9 @@ export function openFretboard({ song, index = null, startChord = null, audio, on
     const s = st;
     st = null;
     hidePress();
-    if (s.barre && s.cur !== s.col) applyBarre(s.row + 1, Math.min(s.col, s.cur), Math.max(s.col, s.cur));
-    else tapCell(s.col, s.row + 1);
+    const rel = s.row + 1 - capo(); // the real fret under the finger, counted from the capo
+    if (s.barre && s.cur !== s.col) applyBarre(rel, Math.min(s.col, s.cur), Math.max(s.col, s.cur));
+    else tapCell(s.col, rel);
   });
   board.addEventListener('pointercancel', () => { st = null; hidePress(); });
   board.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -317,11 +342,9 @@ export function openFretboard({ song, index = null, startChord = null, audio, on
   document.addEventListener('keydown', onKey);
   if (startChord && idx === null) store();
   paint();
-  // bring the first fingered fret into view
+  // bring the capo and the first fingered fret into view
   const lowest = Math.min(...chord.frets.filter((f) => f !== 'x' && f > 0), Infinity);
-  if (lowest !== Infinity && lowest > 4) {
-    const row = parseFloat(getComputedStyle(board).getPropertyValue('--row')) || 44;
-    scroller.scrollTop = Math.max(0, (lowest - 2) * row);
-  }
+  if (lowest !== Infinity && capo() + lowest > 4) scroller.scrollTop = Math.max(0, (capo() + lowest - 2) * rowPx());
+  else showCapo();
   return ({ silent = false } = {}) => { if (silent) { detach(); } else finish(); };
 }

@@ -102,6 +102,7 @@ export function normalizeSheetData(sh) {
   });
   const out = { ...src, capo, tuning: Array.isArray(src.tuning) && src.tuning.length === 6 && src.tuning.every(Number.isFinite) ? src.tuning.slice() : SHEET_TUNING.slice(), chords, fretBase: 'capo' };
   if (typeof out.sound !== 'string') delete out.sound;
+  if (!(Number.isInteger(out.cols) && out.cols >= 2 && out.cols <= 6)) delete out.cols;
   return out;
 }
 

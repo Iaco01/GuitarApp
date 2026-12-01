@@ -24,7 +24,9 @@ function dgEscape(text) {
 // Options: size = width in px (height follows the aspect ratio), label = chord name drawn on top,
 // theme = 'light' | 'dark' (optional).
 // fingers = false hides the finger numbers (shape.fingers: per string 1..4 or null).
-export function renderDiagramSvg(shape, { size = 64, label = '', theme = '', fingers = true } = {}) {
+// capo = N > 0: the shape is relative to a capo on the Nth fret (the frets are counted from it, as in a tab): the first line is the capo
+// (drawn in the accent colour) and the description says so.
+export function renderDiagramSvg(shape, { size = 64, label = '', theme = '', fingers = true, capo = 0 } = {}) {
   const top = DG_TOP + (label ? DG_LABEL_H : 0);
   const gridH = DG_ROWS * DG_ROW_H;
   // below 48 px the fret number would be unreadable inside the grid margin: it is drawn under the
@@ -37,7 +39,7 @@ export function renderDiagramSvg(shape, { size = 64, label = '', theme = '', fin
   const parts = [];
   const color = theme === 'dark' ? ' style="color:#eceff3"' : theme === 'light' ? ' style="color:#1d2127"' : '';
   const aspect = height / DG_W;
-  parts.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${DG_W} ${dgNum(height)}" width="${dgNum(size)}" height="${dgNum(size * aspect)}" role="img" aria-label="${dgEscape(label ? 'Diagramma ' + label : 'Diagramma accordo')}" class="dg"${color}>`);
+  parts.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${DG_W} ${dgNum(height)}" width="${dgNum(size)}" height="${dgNum(size * aspect)}" role="img" aria-label="${dgEscape((label ? 'Diagramma ' + label : 'Diagramma accordo') + (capo > 0 ? `, capo al ${capo}° tasto, tasti contati dal capo` : ''))}" class="dg"${color}>`);
   if (label) parts.push(`<text x="${DG_W / 2}" y="15" text-anchor="middle" font-size="17" font-weight="700" fill="currentColor" font-family="ui-monospace,Menlo,Consolas,monospace">${dgEscape(label)}</text>`);
   const left = sx(0);
   const right = sx(5);
@@ -45,7 +47,7 @@ export function renderDiagramSvg(shape, { size = 64, label = '', theme = '', fin
   for (let r = 0; r <= DG_ROWS; r++) {
     const y = top + r * DG_ROW_H;
     const thick = r === 0 && shape.baseFret === 1;
-    parts.push(`<line x1="${dgNum(left)}" y1="${dgNum(y)}" x2="${dgNum(right)}" y2="${dgNum(y)}" stroke="currentColor" stroke-width="${thick ? 5 : 1.4}" stroke-linecap="${thick ? 'butt' : 'round'}"${thick ? '' : ' opacity="0.75"'}/>`);
+    parts.push(`<line x1="${dgNum(left)}" y1="${dgNum(y)}" x2="${dgNum(right)}" y2="${dgNum(y)}" stroke="currentColor" stroke-width="${thick ? 5 : 1.4}" stroke-linecap="${thick ? 'butt' : 'round'}"${thick ? (capo > 0 ? ' style="stroke:var(--accent, currentColor)"' : '') : ' opacity="0.75"'}/>`);
   }
   for (let i = 0; i < 6; i++) {
     parts.push(`<line x1="${dgNum(sx(i))}" y1="${top}" x2="${dgNum(sx(i))}" y2="${top + gridH}" stroke="currentColor" stroke-width="1.4" opacity="0.75"/>`);
@@ -86,7 +88,7 @@ export function renderDiagramSvg(shape, { size = 64, label = '', theme = '', fin
       if (inBarre) return;
       const bar = (shape.barres || []).find((b) => b.to > b.from && b.fret === f && i === b.from && n === 1);
       const tx = bar ? (sx(bar.from) + sx(bar.to)) / 2 : sx(i); // a barre shows its number in the middle of the bar
-      parts.push(`<text x="${dgNum(tx)}" y="${dgNum(rowY(f) + 3.6)}" text-anchor="middle" font-size="10.5" font-weight="700" style="fill:${numFill}" font-family="system-ui,sans-serif">${dgEscape(n)}</text>`);
+      parts.push(`<text x="${dgNum(tx)}" y="${dgNum(rowY(f) + 3.6)}" class="dg-fn" text-anchor="middle" font-size="10.5" font-weight="700" style="fill:${numFill}" font-family="system-ui,sans-serif">${dgEscape(n)}</text>`);
     });
   }
   parts.push('</svg>');

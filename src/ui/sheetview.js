@@ -6,7 +6,7 @@ import { getSong, saveSong } from '../storage.js';
 import { migrateSong } from '../model.js';
 import { renderDiagramSvg } from '../diagram.js';
 import { SOUND_LIST, DEFAULT_SOUND, isSound } from '../samples.js';
-import { addChord, moveChord, duplicateChord, removeChord, setSheetCapo, chordShape, chordLabel, chordMidi, strumPlan, presetChords, chordSuggestions, nearbyChords } from '../sheet.js';
+import { addChord, moveChord, duplicateChord, removeChord, setSheetCapo, setSheetCols, sheetCols, SHEET_COLS_MIN, SHEET_COLS_MAX, chordShape, chordLabel, chordMidi, strumPlan, presetChords, chordSuggestions, nearbyChords } from '../sheet.js';
 import { createSheetAudio } from './sheetaudio.js';
 import { openFretboard } from './fretboard.js';
 import { applyTheme } from './songview.js';
@@ -19,6 +19,7 @@ const SV_SCROLL_MAX = 600; // px/s at the very edge
 const SV_TOAST_MS = 5000;
 const SV_SUN = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>';
 const SV_MOON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg>';
+const SV_PLAY_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
 const SV_UNDO_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>';
 
 let svActive = null;
@@ -33,10 +34,10 @@ export function capoText(capo) {
 }
 
 // A chord drawing as an inline SVG holder (the CSS scales it to the width of its box).
-function diagramHolder(chord, size) {
+function diagramHolder(chord, size, capo = 0) {
   const holder = domEl('span', { class: 'sc-dg' });
   // the empty band above the markers is cropped away (the card is narrow)
-  holder.innerHTML = renderDiagramSvg(chordShape(chord), { size, fingers: true }).replace(/viewBox="0 0 100 ([\d.]+)"/, (m, h) => `viewBox="0 14 100 ${Number(h) - 14}"`);
+  holder.innerHTML = renderDiagramSvg(chordShape(chord), { size, fingers: true, capo }).replace(/viewBox="0 0 100 ([\d.]+)"/, (m, h) => `viewBox="0 14 100 ${Number(h) - 14}"`);
   return holder;
 }
 
@@ -149,6 +150,22 @@ export function showSheetScreen(root, songId) {
       persist();
     },
   }, SOUND_LIST.map((s) => domEl('option', { value: s.id }, s.short || s.label)));
+  const colsMinus = domEl('button', { type: 'button', class: 'btn icon', id: 'cols-minus', 'aria-label': 'Carte più grandi (meno per riga)', onclick: () => stepCols(-1) }, '−');
+  const colsPlus = domEl('button', { type: 'button', class: 'btn icon', id: 'cols-plus', 'aria-label': 'Carte più piccole (più per riga)', onclick: () => stepCols(1) }, '+');
+  const colsLabel = domEl('span', { class: 'sv-cols-label', id: 'cols-label' });
+  // the size of the cards is a view setting of the sheet: saved, but not an edit of the chords (no Undo step)
+  function stepCols(d) {
+    const next = Math.min(SHEET_COLS_MAX, Math.max(SHEET_COLS_MIN, sheetCols(song) + d));
+    if (next === sheetCols(song)) return;
+    song = setSheetCols(song, next);
+    persist();
+    paintHeader();
+    paintCols();
+  }
+  function paintCols() {
+    grid.style.setProperty('--n', String(sheetCols(song)));
+    grid.dataset.cols = String(sheetCols(song));
+  }
   function stepCapo(d) {
     const next = Math.min(12, Math.max(0, song.sheet.capo + d));
     if (next !== song.sheet.capo) commit(setSheetCapo(song, next), 'capo');
@@ -157,11 +174,19 @@ export function showSheetScreen(root, songId) {
     capoLabel.textContent = capoText(song.sheet.capo);
     capoMinus.disabled = song.sheet.capo <= 0;
     capoPlus.disabled = song.sheet.capo >= 12;
+    capoNote.hidden = song.sheet.capo <= 0;
+    capoNote.textContent = `Capo al ${song.sheet.capo}° tasto: i diagrammi contano i tasti dal capo. Il nome grande è l’accordo che suona.`;
+    const n = sheetCols(song);
+    colsLabel.textContent = `${n} per riga`;
+    colsMinus.disabled = n <= SHEET_COLS_MIN;
+    colsPlus.disabled = n >= SHEET_COLS_MAX;
     soundSel.value = instrument();
     const toLight = song.view.theme === 'dark';
     themeBtn.innerHTML = toLight ? SV_SUN : SV_MOON;
     themeBtn.setAttribute('aria-label', toLight ? 'Passa al tema chiaro' : 'Passa al tema scuro');
   }
+
+  const capoNote = domEl('p', { class: 'sv-capo-note', id: 'capo-note', hidden: true });
 
   // ---- bottom bar ----
   const undoBtn = domEl('button', { type: 'button', class: 'btn', id: 'btn-undo', onclick: undo }, [domEl('span', { class: 'ico' }), 'Annulla']);
@@ -185,15 +210,17 @@ export function showSheetScreen(root, songId) {
   function buildCard(chord, i) {
     const lab = chordLabel(chord, song.sheet.capo);
     const play = domEl('button', {
-      type: 'button', class: 'sc-play', 'data-id': chord.id, 'aria-label': `Suona ${lab.name}${lab.sounds ? ', suona come ' + lab.sounds : ''}`,
+      type: 'button', class: 'sc-play', 'data-id': chord.id, 'aria-label': `Suona ${lab.name}${lab.shape ? ', forma di ' + lab.shape : ''}`,
       onclick: () => { if (swallowClick) return; playChord(chord, card); },
       oncontextmenu: (e) => e.preventDefault(),
     },
-    diagramHolder(chord, 100),
+    diagramHolder(chord, 100, song.sheet.capo),
     domEl('span', { class: 'sc-name' }, lab.name),
-    lab.sounds ? domEl('span', { class: 'sc-sounds' }, 'suona ' + lab.sounds) : null);
+    domEl('span', { class: 'sc-shape' }, lab.shape ? 'forma di ' + lab.shape : lab.interval || ''));
+    const go = domEl('button', { type: 'button', class: 'sc-go', 'aria-label': `Suona ${lab.name}`, onclick: () => { if (!swallowClick) playChord(chord, card); } }, domEl('span', { class: 'sc-go-in' }));
+    go.firstChild.innerHTML = SV_PLAY_ICON;
     const menu = domEl('button', { type: 'button', class: 'sc-menu', 'aria-label': `Altro per ${lab.name}`, onclick: () => openMenu(i) }, '⋯');
-    const card = domEl('div', { class: 'sc', 'data-id': chord.id }, play, menu);
+    const card = domEl('div', { class: 'sc', 'data-id': chord.id }, play, domEl('div', { class: 'sc-actions' }, go, menu));
     attachReorder(card, play);
     return card;
   }
@@ -215,6 +242,7 @@ export function showSheetScreen(root, songId) {
 
   function paint() {
     paintHeader();
+    paintCols();
     paintGrid();
     undoBtn.disabled = history.length === 0;
   }
@@ -448,8 +476,9 @@ export function showSheetScreen(root, songId) {
     domEl('header', { class: 'sv-head' }, back, title, themeBtn),
     domEl('div', { class: 'sv-tools' },
       domEl('div', { class: 'sv-capo' }, capoMinus, capoLabel, capoPlus),
+      domEl('div', { class: 'sv-capo sv-cols' }, colsMinus, colsLabel, colsPlus),
       soundSel),
-    hint, msg, grid, toast, bar));
+    capoNote, hint, msg, grid, toast, bar));
   paint();
 
   svActive = {

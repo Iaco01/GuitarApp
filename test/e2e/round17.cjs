@@ -30,7 +30,8 @@ const info = (id, t) => console.log(`INFO ${id} ${t}`);
     return { ctx, page };
   }
   const q = (page, fn, arg) => page.evaluate(fn, arg);
-  const names = (page) => q(page, () => [...document.querySelectorAll('.sc[data-id] .sc-name')].map((e) => e.textContent));
+  // the name of the SHAPE of each card (since round 19 the big name is the chord that sounds, the shape is the small line under a capo)
+  const names = (page) => q(page, () => [...document.querySelectorAll('.sc[data-id]')].map((c) => { const sh = c.querySelector('.sc-shape').textContent; return /^forma di /.test(sh) ? sh.slice(9) : c.querySelector('.sc-name').textContent; }));
   const stored = (page) => q(page, () => { const idx = JSON.parse(localStorage.getItem('gapp.index.v1') || '[]'); return idx.map((e) => JSON.parse(localStorage.getItem('gapp.song.' + e.id))); });
   const noHScroll = (page) => q(page, () => document.documentElement.scrollWidth <= window.innerWidth + 1 && document.body.scrollWidth <= window.innerWidth + 1);
   const plays = (page) => q(page, () => (window.__gapp.sheet.audio.plays || []).map((p) => ({ tag: p.tag, notes: p.notes, hz: p.hz })));
@@ -97,8 +98,8 @@ const info = (id, t) => console.log(`INFO ${id} ${t}`);
     // capo: the name shows how it sounds, the shapes stay
     await page.click('#capo-plus');
     await page.click('#capo-plus');
-    const sounds = await q(page, () => [...document.querySelectorAll('.sc[data-id]')].map((c) => (c.querySelector('.sc-sounds') || {}).textContent || ''));
-    rec(`S7 ${T} capo 2: label "Capo 2° tasto", Am says "suona Bm", names unchanged`, (await q(page, () => document.getElementById('capo-label').textContent)) === 'Capo 2° tasto' && sounds[0] === 'suona Bm' && (await names(page)).join() === 'Am,F,C,G', JSON.stringify(sounds));
+    const sounds = await q(page, () => [...document.querySelectorAll('.sc[data-id] .sc-name')].map((c) => c.textContent));
+    rec(`S7 ${T} capo 2: label "Capo 2° tasto", the big name of Am is "Bm" (what sounds), shapes unchanged`, (await q(page, () => document.getElementById('capo-label').textContent)) === 'Capo 2° tasto' && sounds.join() === 'Bm,G,D,A' && (await names(page)).join() === 'Am,F,C,G', JSON.stringify(sounds));
     await page.screenshot({ path: path.join(OUT, `sheet-capo-${tag}.png`) });
     // reorder with a long press and a drag (mouse)
     const box = async (i) => page.locator('.sc[data-id]').nth(i).boundingBox();
@@ -230,7 +231,7 @@ const info = (id, t) => console.log(`INFO ${id} ${t}`);
     await page.click('#fb-capo-plus'); await page.click('#fb-capo-plus'); await page.click('#fb-capo-plus');
     const band = await q(page, () => document.getElementById('fb-band').textContent);
     const sounds = await q(page, () => document.getElementById('fb-sounds').textContent);
-    rec('F13 with capo 3 the band says "Capo 3° tasto" and the name says "suona ..."', band === 'Capo 3° tasto' && /^suona A/.test(sounds), `${band} | ${sounds}`);
+    rec('F13 with capo 3 the neck has its capo bar (round 19: no band on top) and the name line says "forma di ..."', /Capo 3/.test(await q(page, () => document.getElementById('fb-capobar').textContent)) && /^forma di F/.test(sounds), `${band} | ${sounds}`);
     await page.screenshot({ path: path.join(OUT, 'fb-capo-360.png') });
     // reload in the middle of the edit: nothing is lost
     await page.reload();
@@ -246,7 +247,7 @@ const info = (id, t) => console.log(`INFO ${id} ${t}`);
     await sleep(100);
     const typed = await q(page, () => document.getElementById('fb-name').textContent);
     await page.click('#fb-auto');
-    rec('F15 the name can be typed by hand and "Usa il nome automatico" brings F back', typed === 'Fa grande' && (await q(page, () => document.getElementById('fb-name').textContent)) === 'F', typed);
+    rec('F15 the name can be typed by hand and "Usa il nome automatico" brings the name back (the F shape under capo 3 sounds Ab)', typed === 'Fa grande' && (await q(page, () => document.getElementById('fb-name').textContent)) === 'Ab', typed);
     // Back (browser) closes the editor and stays in the sheet
     await page.goBack();
     await sleep(200);
