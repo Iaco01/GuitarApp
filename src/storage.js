@@ -57,6 +57,12 @@ function indexEntry(song, openedAt) {
     entry.chordCount = song.sheet && Array.isArray(song.sheet.chords) ? song.sheet.chords.length : 0;
     entry.capo = song.sheet && Number.isInteger(song.sheet.capo) ? song.sheet.capo : 0;
   }
+  if (song.kind === 'own' && song.own) {
+    entry.kind = 'own';
+    entry.ownBpm = song.own.bpm;
+    entry.ownMeter = song.own.meter;
+    entry.ownBars = Array.isArray(song.own.order) ? song.own.order.reduce((n, e) => { const sec = (song.own.sections || []).find((x) => x.id === e.sectionId); return n + (sec ? sec.bars.length * e.times : 0); }, 0) : 0;
+  }
   if (song.audio) entry.hasAudio = true;
   if (openedAt) entry.openedAt = openedAt;
   return entry;

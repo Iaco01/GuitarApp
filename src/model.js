@@ -106,6 +106,78 @@ export function normalizeSheetData(sh) {
   return out;
 }
 
+// ---- own songs (kind 'own', round 20): song.own, see own.js for the shape ----
+
+const OWN_METER_LIST = ['4/4', '3/4', '6/8'];
+const ownCells = (meter, sub) => (meter === '4/4' ? 8 : 6) * (sub === 16 ? 2 : 1);
+const ownCellOk = (v) => v === 'D' || v === 'U' || v === '-' || v === 'x';
+
+// Errors (Italian) of the `own` field of a song of kind 'own'.
+export function validateOwnData(o) {
+  if (o === null || typeof o !== 'object' || Array.isArray(o)) return ['brano proprio non valido'];
+  const errors = [];
+  if (!(typeof o.bpm === 'number' && o.bpm >= 30 && o.bpm <= 300)) errors.push('bpm del brano proprio non valido (30–300)');
+  if (!OWN_METER_LIST.includes(o.meter)) errors.push('tempo del brano proprio non valido (4/4, 3/4 o 6/8)');
+  if (o.sub !== 8 && o.sub !== 16) errors.push('ottavi o sedicesimi non validi');
+  if (!Array.isArray(o.palette)) errors.push('gli accordi del brano proprio devono essere un elenco');
+  if (!Array.isArray(o.sections)) errors.push('le sezioni del brano proprio devono essere un elenco');
+  else {
+    const n = ownCells(o.meter, o.sub);
+    o.sections.forEach((sec, si) => {
+      if (!sec || typeof sec.id !== 'string' || !Array.isArray(sec.bars)) { errors.push(`sezione ${si + 1} del brano proprio non valida`); return; }
+      sec.bars.forEach((bar, bi) => {
+        if (!bar || !Array.isArray(bar.chords) || (bar.cells !== undefined && !(Array.isArray(bar.cells) && bar.cells.length === n && bar.cells.every(ownCellOk)))) errors.push(`battuta ${si + 1}.${bi + 1} non valida`);
+      });
+    });
+  }
+  if (!Array.isArray(o.order)) errors.push('l’ordine del brano proprio deve essere un elenco');
+  return errors;
+}
+
+// Repairs a half written own song so that it always loads: defaults, sheet-like palette, bars with the right number of cells,
+// chords that are in the palette, an order that names existing sections.
+export function normalizeOwnData(o) {
+  const src = o && typeof o === 'object' && !Array.isArray(o) ? o : {};
+  const meter = OWN_METER_LIST.includes(src.meter) ? src.meter : '4/4';
+  const sub = src.sub === 16 ? 16 : 8;
+  const n = ownCells(meter, sub);
+  const palette = normalizeSheetData({ capo: 0, fretBase: 'capo', chords: src.palette }).chords;
+  const ids = new Set(palette.map((c) => c.id));
+  const fixCells = (cells) => Array.from({ length: n }, (_, i) => (Array.isArray(cells) && ownCellOk(cells[i]) ? cells[i] : '-'));
+  const seenSec = new Set();
+  const sections = (Array.isArray(src.sections) ? src.sections : []).filter((s) => s && typeof s === 'object').map((s) => {
+    let id = typeof s.id === 'string' && s.id && !seenSec.has(s.id) ? s.id : modelUuid();
+    seenSec.add(id);
+    const bars = (Array.isArray(s.bars) ? s.bars : []).filter((b) => b && typeof b === 'object').map((b) => {
+      const chords = (Array.isArray(b.chords) ? b.chords : []).filter((c) => c && typeof c === 'object' && Number.isInteger(c.fromCell) && c.fromCell >= 0 && c.fromCell < n && (c.chordId === null || ids.has(c.chordId))).slice(0, 2).map((c) => ({ chordId: c.chordId, fromCell: c.fromCell }));
+      const bar = { chords: chords.length === 2 ? chords : chords.slice(0, 1).map((c) => ({ ...c, fromCell: 0 })) };
+      if (Array.isArray(b.cells)) bar.cells = fixCells(b.cells);
+      else if (typeof b.rhythmId === 'string') bar.rhythmId = b.rhythmId;
+      return bar;
+    });
+    return { id, name: typeof s.name === 'string' && s.name ? s.name : 'Sezione', bars: bars.length ? bars : [{ chords: [] }] };
+  });
+  if (!sections.length) sections.push({ id: modelUuid(), name: 'Strofa', bars: [{ chords: [] }] });
+  const secIds = new Set(sections.map((s) => s.id));
+  let order = (Array.isArray(src.order) ? src.order : []).filter((e) => e && secIds.has(e.sectionId)).map((e) => ({ sectionId: e.sectionId, times: Math.min(16, Math.max(1, Math.round(Number(e.times)) || 1)) }));
+  if (!order.length) order = sections.map((s) => ({ sectionId: s.id, times: 1 }));
+  const seenR = new Set();
+  const rhythms = (Array.isArray(src.rhythms) ? src.rhythms : []).filter((r) => r && typeof r === 'object' && typeof r.id === 'string' && !seenR.has(r.id) && seenR.add(r.id)).map((r) => ({ id: r.id, name: typeof r.name === 'string' && r.name ? r.name : 'Il mio ritmo', cells: fixCells(r.cells) }));
+  const out = {
+    bpm: typeof src.bpm === 'number' && src.bpm >= 30 && src.bpm <= 300 ? src.bpm : 92,
+    meter,
+    sub,
+    capo: Number.isInteger(src.capo) ? Math.min(12, Math.max(0, src.capo)) : 0,
+    tuning: Array.isArray(src.tuning) && src.tuning.length === 6 && src.tuning.every(Number.isFinite) ? src.tuning.slice() : SHEET_TUNING.slice(),
+    palette,
+    rhythms,
+    sections,
+    order,
+  };
+  if (typeof src.sound === 'string') out.sound = src.sound;
+  return out;
+}
+
 const BPM_LIMITS = [20, 400];
 const TS_DENOMINATORS = [2, 4, 8, 16];
 const validBpm = (v) => typeof v === 'number' && Number.isFinite(v) && v >= BPM_LIMITS[0] && v <= BPM_LIMITS[1];
@@ -127,6 +199,7 @@ export function validateSong(obj) {
   if (obj.audio !== null && obj.audio !== undefined && !isObj(obj.audio)) errors.push('audio non valido');
   if (obj.kind === 'tab' && !(isObj(obj.tab) && Array.isArray(obj.tab.parts))) errors.push('tab non valida (mancano le parti)');
   if (obj.kind === 'sheet') errors.push(...validateSheetData(obj.sheet));
+  if (obj.kind === 'own') errors.push(...validateOwnData(obj.own));
   if (!Array.isArray(obj.chords)) errors.push('chords deve essere un array');
   if (!Array.isArray(obj.strumming)) errors.push('strumming deve essere un array');
   if (!Array.isArray(obj.sections)) {
@@ -166,6 +239,7 @@ export function migrateSong(obj) {
   const oldVersion = obj && Number.isInteger(obj.schemaVersion) ? obj.schemaVersion : 1;
   merged.schemaVersion = SONG_SCHEMA_VERSION;
   if (merged.kind === 'sheet') merged.sheet = normalizeSheetData(merged.sheet);
+  else if (merged.kind === 'own') merged.own = normalizeOwnData(merged.own);
   else if (merged.kind !== 'tab') merged.kind = 'chords';
   merged.audio = normalizeAudio(merged.audio);
   if (Array.isArray(merged.sections)) {

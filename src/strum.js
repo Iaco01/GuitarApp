@@ -50,6 +50,6 @@ export function strumNotes(midiByString, { dir = 'D', startSec = 0, bpm = 100, v
     const first = k === 0 && !up;
     if (first) v = base; // the first note of a down strum carries the written dynamics
     const t = startSec + off[k];
-    return { hz: 440 * 2 ** ((s.midi - 69) / 12), vel: Math.min(1, v), startSec: t, endSec: t + (mute ? STRUM_MUTE_SEC : durSec), string: s.string, mute: !!mute, midi: s.midi };
+    return { hz: 440 * 2 ** ((s.midi - 69) / 12), vel: Math.min(1, v), startSec: t, endSec: mute ? t + STRUM_MUTE_SEC : startSec + durSec, string: s.string, mute: !!mute, midi: s.midi };
   });
 }
