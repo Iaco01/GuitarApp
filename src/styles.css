@@ -78,6 +78,14 @@ h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
 }
 .song-title { font-weight: 700; font-size: 17px; }
 .song-meta { color: var(--muted); font-size: 13px; }
+.lib-sec { margin-top: 18px; }
+.lib-sec-head { font-size: 18px; margin: 0; }
+.lib-sec-toggle { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 44px; padding: 0 4px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--fg); font: 700 18px var(--ui); text-align: left; cursor: pointer; }
+.lib-sec-arrow { display: inline-block; width: 18px; color: var(--muted); }
+.lib-sec-count { margin-left: auto; min-width: 26px; padding: 0 8px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 16%, transparent); font: 600 13px/22px var(--ui); text-align: center; }
+.lib-sec-body { display: grid; gap: 10px; padding-top: 10px; }
+.lib-sec-body .songs { margin-top: 0; }
+.lib-invite { margin: 0; padding: 14px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); font-size: 15px; }
 .empty { margin-top: 24px; padding: 16px; border: 1px dashed var(--line); border-radius: 12px; display: grid; gap: 10px; }
 .empty h2 { font-size: 18px; }
 .empty ol { padding-left: 20px; display: grid; gap: 8px; }

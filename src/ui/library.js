@@ -87,13 +87,14 @@ export function showLibraryScreen(root, { onImportFile, onPasteTab = null, messa
     },
   });
 
-  const header = domEl('header', { class: 'lib-head' },
-    domEl('h1', null, 'Accordi a tempo'),
-    domEl('div', { class: 'lib-actions' },
-      domEl('label', { class: 'btn primary', for: 'import-input' }, 'Importa .mht o PDF'),
-      input,
-      onPasteTab ? domEl('button', { type: 'button', class: 'btn', id: 'btn-paste-tab', onclick: () => openPasteTab() }, 'Incolla una tab') : null,
-      domEl('button', { type: 'button', class: 'btn', id: 'btn-new-sheet', onclick: () => newSheet() }, '+ Nuova scheda accordi')));
+  const header = domEl('header', { class: 'lib-head' }, domEl('h1', null, 'Accordi a tempo'));
+  const importBtn = domEl('label', { class: 'btn primary', for: 'import-input', id: 'lbl-import' }, 'Importa');
+  const songActions = domEl('div', { class: 'lib-actions' },
+    importBtn,
+    input,
+    onPasteTab ? domEl('button', { type: 'button', class: 'btn', id: 'btn-paste-tab', onclick: () => openPasteTab() }, 'Incolla una tab') : null);
+  const sheetActions = domEl('div', { class: 'lib-actions' },
+    domEl('button', { type: 'button', class: 'btn primary', id: 'btn-new-sheet', onclick: () => newSheet() }, '+ Nuova scheda'));
 
   // a new, empty chord sheet: created and saved at once, then opened (nothing to fill in first)
   function newSheet() {
@@ -169,42 +170,67 @@ export function showLibraryScreen(root, { onImportFile, onPasteTab = null, messa
       if (badge.isConnected) paintAudioBadge(badge, audioPresent.get(id));
     }
   }
+  // collapsed sections, remembered on the device
+  const collapsed = { songs: !!(settings.libCollapsed && settings.libCollapsed.songs), sheets: !!(settings.libCollapsed && settings.libCollapsed.sheets) };
+  function toggleSection(key) {
+    collapsed[key] = !collapsed[key];
+    try { saveSettings({ ...getSettings(), libCollapsed: { ...collapsed } }); } catch { /* not essential */ }
+    renderList();
+  }
+  function rowOf(s) {
+    const isSheet = s.kind === 'sheet';
+    const meta = isSheet ? sheetLibraryMeta(s) : [s.kind === 'tab' ? 'Tab' : '', s.artist, s.difficulty, formatDateIt(s.importedAt)].filter(Boolean).join(' · ');
+    const edited = s.timingSource === 'edited' || s.timingSource === 'recorded';
+    return domEl('li', { 'data-id': s.id },
+      domEl('a', { class: 'song-row' + (isSheet ? ' sheet-row' : ''), href: (isSheet ? '#/sheet/' : '#/song/') + encodeURIComponent(s.id) },
+        domEl('span', { class: 'song-title' }, isSheet ? [domEl('span', { class: 'grid-ico', 'aria-hidden': 'true' }, '▦'), ' '] : null, s.title || 'Senza titolo'),
+        domEl('span', { class: 'song-meta' }, meta),
+        edited || s.hasAudio ? domEl('span', { class: 'song-badges' }, edited ? domEl('span', { class: 'badge', 'data-badge': 'durate' }, `durate ✓${s.bars ? ' · ' + s.bars + ' battute' : ''}`) : null, s.hasAudio ? domEl('span', { class: 'badge', 'data-badge': 'audio' }, audioPresent.has(s.id) ? (audioPresent.get(s.id) ? 'audio ✓' : 'audio mancante') : 'audio') : null) : null),
+      domEl('button', {
+        type: 'button',
+        class: 'btn icon danger',
+        'aria-label': `Elimina ${s.title}`,
+        onclick: () => {
+          if (!window.confirm(`Eliminare «${s.title}» dalla libreria?`)) return;
+          try {
+            deleteSong(s.id);
+          } catch (err) {
+            setMsg(err.message, true);
+            return;
+          }
+          audioStoreDelete(s.id).then(() => {});
+          showLibraryScreen(root, { onImportFile, onPasteTab });
+        },
+      }, '✕'));
+  }
+  function sectionOf(key, title, rows, total, actions, invite) {
+    const open = !collapsed[key];
+    const head = domEl('h2', { class: 'lib-sec-head' },
+      domEl('button', { type: 'button', class: 'lib-sec-toggle', id: 'toggle-' + key, 'aria-expanded': String(open), onclick: () => toggleSection(key) },
+        domEl('span', { class: 'lib-sec-arrow', 'aria-hidden': 'true' }, open ? '▾' : '▸'), ' ', title, ' ', domEl('span', { class: 'lib-sec-count' }, String(total))));
+    const body = domEl('div', { class: 'lib-sec-body' }, actions);
+    if (open) {
+      if (rows.length) {
+        const list = domEl('ul', { class: 'songs' });
+        for (const r of rows) list.append(rowOf(r));
+        body.append(list);
+      } else body.append(domEl('p', { class: 'lib-invite', id: 'invite-' + key }, query.trim() && total ? 'Nessun risultato in questa sezione.' : invite));
+    }
+    return domEl('section', { class: 'lib-sec', id: 'sec-' + key }, head, body);
+  }
   function renderList() {
     domClear(listHolder);
     const shown = sortLibrary(filterLibrary(entries, query), sortMode);
-    if (!shown.length) {
-      listHolder.append(domEl('p', { class: 'no-results', id: 'lib-none' }, 'Nessun brano corrisponde alla ricerca.'));
-      return;
-    }
-    const list = domEl('ul', { class: 'songs' });
-    for (const s of shown) {
-      const isSheet = s.kind === 'sheet';
-      const meta = isSheet ? sheetLibraryMeta(s) : [s.kind === 'tab' ? 'Tab' : '', s.artist, s.difficulty, formatDateIt(s.importedAt)].filter(Boolean).join(' · ');
-      const edited = s.timingSource === 'edited' || s.timingSource === 'recorded';
-      list.append(domEl('li', { 'data-id': s.id },
-        domEl('a', { class: 'song-row' + (isSheet ? ' sheet-row' : ''), href: (isSheet ? '#/sheet/' : '#/song/') + encodeURIComponent(s.id) },
-          domEl('span', { class: 'song-title' }, isSheet ? [domEl('span', { class: 'grid-ico', 'aria-hidden': 'true' }, '▦'), ' '] : null, s.title || 'Senza titolo'),
-          domEl('span', { class: 'song-meta' }, meta),
-          edited || s.hasAudio ? domEl('span', { class: 'song-badges' }, edited ? domEl('span', { class: 'badge', 'data-badge': 'durate' }, `durate ✓${s.bars ? ' · ' + s.bars + ' battute' : ''}`) : null, s.hasAudio ? domEl('span', { class: 'badge', 'data-badge': 'audio' }, audioPresent.has(s.id) ? (audioPresent.get(s.id) ? 'audio ✓' : 'audio mancante') : 'audio') : null) : null),
-        domEl('button', {
-          type: 'button',
-          class: 'btn icon danger',
-          'aria-label': `Elimina ${s.title}`,
-          onclick: () => {
-            if (!window.confirm(`Eliminare «${s.title}» dalla libreria?`)) return;
-            try {
-              deleteSong(s.id);
-            } catch (err) {
-              setMsg(err.message, true);
-              return;
-            }
-            audioStoreDelete(s.id).then(() => {});
-            showLibraryScreen(root, { onImportFile, onPasteTab });
-          },
-        }, '✕')));
-    }
-    listHolder.append(list);
-    for (const b of list.querySelectorAll('.badge[data-badge="audio"]')) if (audioPresent.get(b.closest('li').getAttribute('data-id')) === false) b.classList.add('missing');
+    if (query.trim() && !shown.length) listHolder.append(domEl('p', { class: 'no-results', id: 'lib-none' }, 'Nessun brano corrisponde alla ricerca.'));
+    const songs = shown.filter((e) => e.kind !== 'sheet');
+    const sheets = shown.filter((e) => e.kind === 'sheet');
+    const allSongs = entries.filter((e) => e.kind !== 'sheet').length;
+    const allSheets = entries.length - allSongs;
+    // the actions live in the sections (they are moved, not copied, so the file input keeps working)
+    listHolder.append(
+      sectionOf('songs', 'Brani', songs, allSongs, songActions, 'Nessun brano. Tocca «Importa» per aprire una pagina di Ultimate Guitar salvata.'),
+      sectionOf('sheets', 'Schede accordi', sheets, allSheets, sheetActions, 'Nessuna scheda. Tocca «+ Nuova scheda» per mettere insieme i tuoi accordi.'));
+    for (const b of listHolder.querySelectorAll('.badge[data-badge="audio"]')) if (audioPresent.get(b.closest('li').getAttribute('data-id')) === false) b.classList.add('missing');
     checkAudioBadges();
   }
 
@@ -342,14 +368,6 @@ export function showLibraryScreen(root, { onImportFile, onPasteTab = null, messa
     domEl('div', { class: 'row' }, domEl('button', { type: 'button', class: 'btn', id: 'btn-credits', onclick: () => openCredits() }, 'Crediti')),
     domEl('p', { class: 'muted small' }, 'Le registrazioni di chitarra usate per il suono e la loro licenza.'));
 
-  const empty = domEl('section', { class: 'empty' },
-    domEl('h2', null, 'Nessun brano ancora'),
-    domEl('p', null, 'Tocca «+ Nuova scheda accordi» per mettere insieme i tuoi accordi, oppure importa una pagina di Ultimate Guitar salvata come file .mht.'),
-    domEl('ol', null,
-      domEl('li', null, 'Apri il brano su Ultimate Guitar nel browser.'),
-      domEl('li', null, 'Salva la pagina come MHTML. Da Chrome per computer: menu ⋮ → Salva, stampa e condividi → Salva pagina come, formato «Pagina web, singolo file (.mht)». Su telefono il salvataggio MHTML può non essere disponibile: in quel caso salva da Chrome per computer e passa il file al telefono.'),
-      domEl('li', null, 'Tocca «Importa .mht» e scegli il file.')));
-
   renderList();
-  root.append(domEl('div', { class: 'screen lib' }, header, msg, entries.length ? tools : null, entries.length ? listHolder : empty, device, backup));
+  root.append(domEl('div', { class: 'screen lib' }, header, msg, entries.length ? tools : null, listHolder, device, backup));
 }
