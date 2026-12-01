@@ -89,10 +89,11 @@ export function showLibraryScreen(root, { onImportFile, onPasteTab = null, messa
 
   const header = domEl('header', { class: 'lib-head' },
     domEl('h1', null, 'Accordi a tempo'),
-    domEl('label', { class: 'btn primary', for: 'import-input' }, 'Importa .mht o PDF'),
-    input,
-    domEl('button', { type: 'button', class: 'btn', id: 'btn-new-sheet', onclick: () => newSheet() }, '+ Nuova scheda accordi'),
-    onPasteTab ? domEl('button', { type: 'button', class: 'btn', id: 'btn-paste-tab', onclick: () => openPasteTab() }, 'Incolla una tab') : null);
+    domEl('div', { class: 'lib-actions' },
+      domEl('label', { class: 'btn primary', for: 'import-input' }, 'Importa .mht o PDF'),
+      input,
+      onPasteTab ? domEl('button', { type: 'button', class: 'btn', id: 'btn-paste-tab', onclick: () => openPasteTab() }, 'Incolla una tab') : null,
+      domEl('button', { type: 'button', class: 'btn', id: 'btn-new-sheet', onclick: () => newSheet() }, '+ Nuova scheda accordi')));
 
   // a new, empty chord sheet: created and saved at once, then opened (nothing to fill in first)
   function newSheet() {

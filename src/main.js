@@ -7,6 +7,7 @@ import { choiceDialog } from './ui/dialog.js';
 import { showLibraryScreen, formatDateTimeIt } from './ui/library.js';
 import { showSongScreen, applyTheme, leaveSongScreen } from './ui/songview.js';
 import { showTabScreen, leaveTabScreen } from './ui/tabview.js';
+import { showSheetScreen, leaveSheetScreen } from './ui/sheetview.js';
 import { readPdfText } from './pdf.js';
 import { parseTabText, normalizeTab } from './tab.js';
 
@@ -90,10 +91,26 @@ async function saveImported(song) {
 function routeNow(message) {
   leaveSongScreen();
   leaveTabScreen();
+  leaveSheetScreen();
+  const sm = /^#\/sheet\/([^/]+)$/.exec(window.location.hash);
+  if (sm) {
+    const stored = getSong(decodeURIComponent(sm[1]));
+    if (stored && stored.kind === 'sheet') {
+      window.scrollTo(0, 0);
+      markOpened(stored.id);
+      showSheetScreen(appRoot, stored.id);
+      return;
+    }
+    message = 'Scheda non trovata';
+  }
   const m = /^#\/song\/(.+)$/.exec(window.location.hash);
   if (m) {
     const stored = getSong(decodeURIComponent(m[1]));
-    const song = stored ? migrateSong(stored) : null;
+    const song = stored && stored.kind !== 'sheet' ? migrateSong(stored) : null;
+    if (stored && stored.kind === 'sheet') {
+      window.location.replace('#/sheet/' + encodeURIComponent(stored.id));
+      return;
+    }
     if (song && Array.isArray(song.sections)) {
       window.scrollTo(0, 0);
       markOpened(song.id);

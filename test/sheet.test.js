@@ -256,3 +256,21 @@ test('createSheet and the song model', () => {
   assert.equal(fixed.sheet.capo, 0);
   assert.equal(validateSong(fixed).ok, true);
 });
+
+test('fingers follow the shape while it grows, unless the player chose a number', () => {
+  let c = emptyChord();
+  c = toggleDot(c, 1, 3); // A3 first
+  c = toggleDot(c, 2, 2);
+  c = toggleDot(c, 4, 1);
+  assert.deepEqual(c.fingers, [null, 3, 2, null, 1, null]);
+  c = toggleDot(c, 4, 1); // the player cycles the number of the B string: 1 -> 2
+  assert.equal(c.fingers[4], 2);
+  c = toggleDot(c, 5, 3); // a new dot does not renumber the others any more
+  assert.equal(c.fingers[1], 3);
+  assert.equal(c.fingers[4], 2);
+  // a ready chord keeps its own fingers
+  const am = presetChords('Am')[0].chord;
+  const before = am.fingers.slice();
+  const more = toggleDot(am, 0, 3);
+  assert.deepEqual(more.fingers.slice(1), before.slice(1));
+});

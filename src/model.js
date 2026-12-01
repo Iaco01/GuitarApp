@@ -79,7 +79,7 @@ export function normalizeSheetData(sh) {
     const barre = b && Number.isInteger(b.fret) && b.fret >= 1 && Number.isInteger(b.from) && Number.isInteger(b.to) && b.from >= 0 && b.to <= 5 && b.from < b.to ? { fret: b.fret, from: b.from, to: b.to } : null;
     let id = typeof c.id === 'string' && c.id && !seen.has(c.id) ? c.id : modelUuid();
     seen.add(id);
-    return { id, name: typeof c.name === 'string' ? c.name : '', nameAuto: c.nameAuto !== false, frets, fingers, barre };
+    return { id, name: typeof c.name === 'string' ? c.name : '', nameAuto: c.nameAuto !== false, fingersManual: c.fingersManual === true, frets, fingers, barre };
   });
   const out = { ...src, capo, tuning: Array.isArray(src.tuning) && src.tuning.length === 6 && src.tuning.every(Number.isFinite) ? src.tuning.slice() : SHEET_TUNING.slice(), chords };
   if (typeof out.sound !== 'string') delete out.sound;

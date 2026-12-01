@@ -60,7 +60,7 @@ function finish(c) {
 }
 
 export function emptyChord() {
-  return finish({ id: sheetId(), name: '', nameAuto: true, frets: [0, 0, 0, 0, 0, 0], fingers: [null, null, null, null, null, null], barre: null });
+  return finish({ id: sheetId(), name: '', nameAuto: true, fingersManual: false, frets: [0, 0, 0, 0, 0, 0], fingers: [null, null, null, null, null, null], barre: null });
 }
 
 // A chord from plain frets: fingers from the table (or the given ones) and the barre if given.
@@ -69,7 +69,7 @@ export function chordFromFrets(frets, { fingers = null, barre = null, name = nul
   while (f.length < 6) f.push(0);
   const fg = fingers ? fingers.slice(0, 6) : (defaultFingers({ frets: f, barres: barre ? [barre] : [] }) || f.map(() => null));
   while (fg.length < 6) fg.push(null);
-  const c = { id: sheetId(), name: name || '', nameAuto: true, frets: f, fingers: fg.map((x, i) => (f[i] === 'x' || f[i] === 0 ? null : x)), barre: barre ? { ...barre } : null };
+  const c = { id: sheetId(), name: name || '', nameAuto: true, fingersManual: !!fingers, frets: f, fingers: fg.map((x, i) => (f[i] === 'x' || f[i] === 0 ? null : x)), barre: barre ? { ...barre } : null };
   const made = finish(c);
   if (name && made.name !== name) return { ...made, name, nameAuto: false };
   return made;
@@ -99,6 +99,7 @@ export function toggleDot(chord, string, fret) {
   }
   if (c.frets[string] === fret) {
     const n = c.fingers[string];
+    c.fingersManual = true; // the player chose a number: it is not recomputed any more
     if (n && n < 4) c.fingers[string] = n + 1;
     else if (c.barre && inBarre(c, string)) { c.frets[string] = c.barre.fret; c.fingers[string] = 1; } // back under the barre
     else { c.frets[string] = 0; c.fingers[string] = null; }
@@ -107,7 +108,8 @@ export function toggleDot(chord, string, fret) {
   c.frets[string] = fret;
   c.fingers[string] = null;
   const proposal = defaultFingers({ frets: c.frets, barres: c.barre ? [c.barre] : [] });
-  c.fingers[string] = proposal && proposal[string] ? proposal[string] : 4;
+  if (c.fingersManual) c.fingers[string] = proposal && proposal[string] ? proposal[string] : 4;
+  else for (let i = 0; i < SHEET_STRINGS; i++) c.fingers[i] = proposal ? proposal[i] : i === string ? 4 : c.fingers[i]; // the numbers follow the shape as it grows
   return finish(c);
 }
 
@@ -191,7 +193,7 @@ export function chordLabel(chord, capo = 0) {
 
 const SHEET_ROOTS = ['C', 'C#', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 const SHEET_QUALITIES = ['', 'm', '7', 'm7', 'maj7', 'sus4', 'sus2', 'dim', 'aug', '6', 'add9', '9'];
-export const SHEET_COMMON = ['C', 'G', 'D', 'A', 'E', 'F', 'Am', 'Em', 'Dm', 'Bm', 'C7', 'G7', 'D7', 'A7', 'E7', 'B7'];
+export const SHEET_COMMON = ['C', 'G', 'D', 'A', 'E', 'F', 'Am', 'Em', 'Dm', 'Bm', 'C7', 'G7'];
 
 function normalizeQuery(q) {
   const t = String(q || '').trim().replace(/\s+/g, '');
