@@ -52,6 +52,11 @@ function indexEntry(song, openedAt) {
     bars: Array.isArray(song.sections) ? countBars(song) : 0,
   };
   if (song.kind === 'tab') entry.kind = 'tab';
+  if (song.kind === 'sheet') {
+    entry.kind = 'sheet';
+    entry.chordCount = song.sheet && Array.isArray(song.sheet.chords) ? song.sheet.chords.length : 0;
+    entry.capo = song.sheet && Number.isInteger(song.sheet.capo) ? song.sheet.capo : 0;
+  }
   if (song.audio) entry.hasAudio = true;
   if (openedAt) entry.openedAt = openedAt;
   return entry;

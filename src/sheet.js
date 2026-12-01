@@ -275,3 +275,11 @@ export function removeChord(song, index) {
 export function setSheetCapo(song, capo) {
   return { ...song, sheet: { ...song.sheet, capo: Math.min(12, Math.max(0, capo)) } };
 }
+
+// The line of the library row of a sheet: "Scheda accordi · 3 accordi · capo 2°".
+export function sheetLibraryMeta(entry) {
+  const n = entry.chordCount || 0;
+  const parts = ['Scheda accordi', n === 0 ? 'vuota' : n === 1 ? '1 accordo' : n + ' accordi'];
+  if (entry.capo > 0) parts.push('capo ' + entry.capo + '°');
+  return parts.join(' · ');
+}

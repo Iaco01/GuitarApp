@@ -1,8 +1,9 @@
 // Library screen: search, sort, list of imported songs, backup (JSON export/import), storage use.
 
 import { domEl, domClear } from './dom.js';
-import { listLibrary, deleteSong, getSettings, saveSettings, storageUsedBytes, getDevice, getDiag, listSongs, getSong } from '../storage.js';
+import { listLibrary, saveSong, deleteSong, getSettings, saveSettings, storageUsedBytes, getDevice, getDiag, listSongs, getSong } from '../storage.js';
 import { buildDiagnostics } from '../diagnostics.js';
+import { createSheet, sheetLibraryMeta } from '../sheet.js';
 import { filterLibrary, sortLibrary, SORT_MODES, buildExport, exportFileName, parseExport, planImport, applyImport } from '../libio.js';
 import { choiceDialog } from './dialog.js';
 import { openCalibration } from './calibrate.js';
@@ -90,7 +91,21 @@ export function showLibraryScreen(root, { onImportFile, onPasteTab = null, messa
     domEl('h1', null, 'Accordi a tempo'),
     domEl('label', { class: 'btn primary', for: 'import-input' }, 'Importa .mht o PDF'),
     input,
+    domEl('button', { type: 'button', class: 'btn', id: 'btn-new-sheet', onclick: () => newSheet() }, '+ Nuova scheda accordi'),
     onPasteTab ? domEl('button', { type: 'button', class: 'btn', id: 'btn-paste-tab', onclick: () => openPasteTab() }, 'Incolla una tab') : null);
+
+  // a new, empty chord sheet: created and saved at once, then opened (nothing to fill in first)
+  function newSheet() {
+    try {
+      const song = createSheet();
+      const dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      song.view.theme = dark ? 'dark' : 'light';
+      const saved = saveSong(song);
+      window.location.hash = '#/sheet/' + encodeURIComponent(saved.id);
+    } catch (err) {
+      setMsg(err.message || String(err), true);
+    }
+  }
 
   // a tab pasted as text (the alternative when the PDF cannot be read)
   function openPasteTab() {
@@ -162,11 +177,12 @@ export function showLibraryScreen(root, { onImportFile, onPasteTab = null, messa
     }
     const list = domEl('ul', { class: 'songs' });
     for (const s of shown) {
-      const meta = [s.kind === 'tab' ? 'Tab' : '', s.artist, s.difficulty, formatDateIt(s.importedAt)].filter(Boolean).join(' · ');
+      const isSheet = s.kind === 'sheet';
+      const meta = isSheet ? sheetLibraryMeta(s) : [s.kind === 'tab' ? 'Tab' : '', s.artist, s.difficulty, formatDateIt(s.importedAt)].filter(Boolean).join(' · ');
       const edited = s.timingSource === 'edited' || s.timingSource === 'recorded';
       list.append(domEl('li', { 'data-id': s.id },
-        domEl('a', { class: 'song-row', href: '#/song/' + encodeURIComponent(s.id) },
-          domEl('span', { class: 'song-title' }, s.title || 'Senza titolo'),
+        domEl('a', { class: 'song-row' + (isSheet ? ' sheet-row' : ''), href: (isSheet ? '#/sheet/' : '#/song/') + encodeURIComponent(s.id) },
+          domEl('span', { class: 'song-title' }, isSheet ? [domEl('span', { class: 'grid-ico', 'aria-hidden': 'true' }, '▦'), ' '] : null, s.title || 'Senza titolo'),
           domEl('span', { class: 'song-meta' }, meta),
           edited || s.hasAudio ? domEl('span', { class: 'song-badges' }, edited ? domEl('span', { class: 'badge', 'data-badge': 'durate' }, `durate ✓${s.bars ? ' · ' + s.bars + ' battute' : ''}`) : null, s.hasAudio ? domEl('span', { class: 'badge', 'data-badge': 'audio' }, audioPresent.has(s.id) ? (audioPresent.get(s.id) ? 'audio ✓' : 'audio mancante') : 'audio') : null) : null),
         domEl('button', {
@@ -327,7 +343,7 @@ export function showLibraryScreen(root, { onImportFile, onPasteTab = null, messa
 
   const empty = domEl('section', { class: 'empty' },
     domEl('h2', null, 'Nessun brano ancora'),
-    domEl('p', null, 'Importa una pagina di Ultimate Guitar salvata come file .mht.'),
+    domEl('p', null, 'Tocca «+ Nuova scheda accordi» per mettere insieme i tuoi accordi, oppure importa una pagina di Ultimate Guitar salvata come file .mht.'),
     domEl('ol', null,
       domEl('li', null, 'Apri il brano su Ultimate Guitar nel browser.'),
       domEl('li', null, 'Salva la pagina come MHTML. Da Chrome per computer: menu ⋮ → Salva, stampa e condividi → Salva pagina come, formato «Pagina web, singolo file (.mht)». Su telefono il salvataggio MHTML può non essere disponibile: in quel caso salva da Chrome per computer e passa il file al telefono.'),

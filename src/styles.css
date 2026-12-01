@@ -652,3 +652,6 @@ h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
 /* round 16: loading of the recorded guitar samples */
 .snd-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 8px; }
 .snd-bar { width: 140px; height: 8px; accent-color: var(--accent); }
+
+/* Library: chord sheet rows (round 17) */
+.grid-ico { color: var(--accent); font-weight: 700; }
