@@ -105,6 +105,21 @@ test('pause: silence(false) releases all the voices and drops the ones not start
   assert.equal(eng.stats().active, 0);
 });
 
+test('round 19: a chord struck over another fades the old one over the given release; a plain note rings past its written length; overlap is counted', async () => {
+  const { ctx, eng } = await engineOf('clean');
+  await eng.ready();
+  for (let i = 0; i < 3; i++) eng.play(note(40 + i * 5, { string: i, startSec: 0, endSec: 1 }), 0.1);
+  ctx.currentTime = 0.5;
+  eng.silence(false, 0.4);
+  for (const s of ctx.sources()) assert.ok(s.stopped.at(-1) > 0.5 + 0.09 * 1.8 && s.stopped.at(-1) <= 0.5 + 0.4 * 1.8 + 1e-9, 'long fade: ' + s.stopped.at(-1));
+  // a note of 1 s is let ring: its release starts after 1 s + the extra ring
+  const b = await engineOf('clean');
+  await b.eng.ready();
+  b.eng.play(note(50, { string: 0, startSec: 0, endSec: 1 }), 0);
+  assert.ok(b.ctx.sources()[0].stopped.at(-1) > 1 + 0.15, 'rings on: ' + b.ctx.sources()[0].stopped.at(-1));
+  assert.ok(eng.stats().overlapMean >= 1, 'three notes started together overlap');
+});
+
 test('slide: the playback rate runs to the arrival note; bend: detune in cents; vibrato: an LFO of +-20 cents', async () => {
   const { ctx, eng } = await engineOf('clean');
   await eng.ready();

@@ -50,9 +50,9 @@ export const midiOfHz = (hz) => 69 + 12 * Math.log2(hz / 440);
 // real recordings, see docs/reports/round-16-impl.md); `bus`: { pre, drive, cab, reverb, level } as in guitarsynth.js INSTRUMENTS[x].bus.
 // `amp`: the pickup of the electric goes through the amp chain of round 15 (crunch).
 export const SAMPLE_SOUNDS = {
-  classic: { set: 'guitar-nylon', gain: 0.9, bus: { pre: null, drive: 0, cab: [{ type: 'highpass', f: 50, q: 0.7 }], reverb: { mix: 0.1, seconds: 0.6, damp: 0.5 }, level: 1 } },
-  steel: { set: 'guitar-steel', gain: 1.02, bus: { pre: null, drive: 0, cab: [{ type: 'highpass', f: 50, q: 0.7 }], reverb: { mix: 0.1, seconds: 0.6, damp: 0.5 }, level: 1 } },
-  clean: { set: 'guitar-electric', gain: 1.4, bus: { pre: null, drive: 0, cab: [{ type: 'highpass', f: 60, q: 0.7 }], reverb: { mix: 0.2, seconds: 0.9, damp: 0.6 }, level: 1 } },
+  classic: { set: 'guitar-nylon', gain: 0.9, bus: { pre: null, drive: 0, cab: [{ type: 'highpass', f: 50, q: 0.7 }], reverb: { mix: 0.16, seconds: 1, damp: 0.5 }, level: 1 } },
+  steel: { set: 'guitar-steel', gain: 1.02, bus: { pre: null, drive: 0, cab: [{ type: 'highpass', f: 50, q: 0.7 }], reverb: { mix: 0.16, seconds: 1, damp: 0.5 }, level: 1 } },
+  clean: { set: 'guitar-electric', gain: 1.4, bus: { pre: null, drive: 0, cab: [{ type: 'highpass', f: 60, q: 0.7 }], reverb: { mix: 0.22, seconds: 1.1, damp: 0.6 }, level: 1 } },
   crunch: {
     set: 'guitar-electric',
     gain: 1,
@@ -71,7 +71,9 @@ export const soundOf = (id) => SAMPLE_SOUNDS[id] || null;
 // longer when the note just rings out.
 export const RELEASE_TAKEN_SEC = 0.07;
 export const RELEASE_MUTE_SEC = 0.03;
-export const RELEASE_OUT_SEC = 0.18;
+export const RELEASE_OUT_SEC = 0.3; // round 19: was 0.18, a string left alone dies away slower
+export const RING_EXTRA_SEC = 0.15; // round 19: a note keeps ringing a little after its written length (the next note on the string damps it)
+export const RELEASE_CUT_SEC = 0.4; // a chord struck over another one: the old strings fade under the new ones instead of being cut
 export const RELEASE_STOP_SEC = 0.09; // pause / stop
 export const HAMMER_OFFSET_SEC = 0.015; // a hammer-on / pull-off starts after the pick attack of the sample
 

@@ -7,7 +7,7 @@
 
 import { createVoiceBus, createSynthEngine } from './synthvoice.js';
 import { loadSampleSet, setMemoryBytes } from './sampleload.js';
-import { pickSample, midiOfHz, soundOf, isSound, DEFAULT_SOUND, synthFallbackOf, dynamicsOf, RELEASE_TAKEN_SEC, RELEASE_MUTE_SEC, RELEASE_OUT_SEC, RELEASE_STOP_SEC, HAMMER_OFFSET_SEC } from './samples.js';
+import { pickSample, midiOfHz, soundOf, isSound, DEFAULT_SOUND, synthFallbackOf, dynamicsOf, RELEASE_TAKEN_SEC, RELEASE_MUTE_SEC, RELEASE_OUT_SEC, RELEASE_STOP_SEC, RING_EXTRA_SEC, HAMMER_OFFSET_SEC } from './samples.js';
 
 const SM_MAX_VOICES = 40;
 const SM_VOICE_LEVEL = 0.8; // a sample of velocity 1 before the bus
@@ -51,7 +51,7 @@ export function createGuitarEngine(ctx, { instrument = DEFAULT_SOUND, onStatus =
   let synth = null;
   let activated = false;
   const sets = new Map(); // set name -> { state: 'loading' | 'ready' | 'failed', promise, data, info }
-  const stat = { played: 0, fallbackPlayed: 0, clamped: 0, warned: new Set() };
+  const stat = { played: 0, fallbackPlayed: 0, clamped: 0, warned: new Set(), overlapSum: 0, onsets: 0 };
 
   function buildBus() {
     for (const n of busNodes) { try { n.disconnect(); } catch { /* ignore */ } }
@@ -118,6 +118,7 @@ export function createGuitarEngine(ctx, { instrument = DEFAULT_SOUND, onStatus =
       if (v.lfo) v.lfo.stop(t + rel * 1.8);
     } catch { /* already stopped */ }
     v.releaseAt = t;
+    v.rel = rel;
   }
 
   function warnRange(setName, midi) {
@@ -159,7 +160,12 @@ export function createGuitarEngine(ctx, { instrument = DEFAULT_SOUND, onStatus =
     src.connect(lp);
     lp.connect(gain);
     gain.connect(busIn);
-    const v = { src, gain, lp, peak, t0, key, lfo: null, releaseAt: null };
+    // for the stats: how many earlier notes are still audible (not yet 40 dB down) when this one starts
+    let audible = 0;
+    for (const x of voices) if (x.releaseAt === null || t0 < x.releaseAt + (x.rel || 0)) audible++;
+    stat.overlapSum += audible;
+    stat.onsets++;
+    const v = { src, gain, lp, peak, t0, key, lfo: null, releaseAt: null, rel: 0 };
     if (g && !note.mute) {
       const semis = 12 * Math.log2(g.hz / startHz);
       const a = t0 + g.from * dur;
@@ -192,7 +198,8 @@ export function createGuitarEngine(ctx, { instrument = DEFAULT_SOUND, onStatus =
       gain.gain.setTargetAtTime(peak * 0.15, t0 + 0.05, 0.05);
       v.peak = peak * 0.15;
     }
-    const endAt = t0 + (note.mute ? Math.min(dur, 0.08) : dur);
+    // a plain note rings a little beyond its written length (a damped or muted one does not); a new note on the string damps it anyway
+    const endAt = t0 + (note.mute ? Math.min(dur, 0.08) : note.damp ? dur : dur + RING_EXTRA_SEC);
     src.onended = () => { dropVoice(v); try { if (v.lfo) v.lfo.stop(); } catch { /* ignore */ } };
     // a hammer-on / pull-off starts after the pick attack of the recording
     src.start(t0, legato ? Math.min(HAMMER_OFFSET_SEC, Math.max(0, pick.note.buffer.duration - 0.05)) : 0);
@@ -215,13 +222,13 @@ export function createGuitarEngine(ctx, { instrument = DEFAULT_SOUND, onStatus =
       playSample(data, note, when);
     },
     // Stops the notes: the ones not started yet (futureOnly) or all of them, with a short release (no click).
-    silence(futureOnly) {
+    silence(futureOnly, relSec = RELEASE_STOP_SEC) {
       const now = ctx.currentTime;
       for (const v of voices.slice()) {
         if (v.t0 > now) {
           try { v.src.stop(now); if (v.lfo) v.lfo.stop(now); } catch { /* ignore */ }
           dropVoice(v);
-        } else if (!futureOnly) release(v, now, RELEASE_STOP_SEC);
+        } else if (!futureOnly) release(v, now, relSec);
       }
       if (synth) synth.silence(futureOnly);
     },
@@ -253,7 +260,7 @@ export function createGuitarEngine(ctx, { instrument = DEFAULT_SOUND, onStatus =
     },
     stats() {
       const s = sets.get(soundOf(current).set);
-      return { mode: s && s.state === 'ready' ? 'samples' : 'synth', state: s ? s.state : 'idle', set: soundOf(current).set, played: stat.played, fallbackPlayed: stat.fallbackPlayed, clamped: stat.clamped, active: voices.length, info: s ? s.info : null };
+      return { mode: s && s.state === 'ready' ? 'samples' : 'synth', state: s ? s.state : 'idle', set: soundOf(current).set, played: stat.played, fallbackPlayed: stat.fallbackPlayed, clamped: stat.clamped, active: voices.length, overlapMean: stat.onsets ? stat.overlapSum / stat.onsets : 0, info: s ? s.info : null };
     },
     destroy() {
       for (const v of voices.slice()) release(v, ctx.currentTime, 0.03);

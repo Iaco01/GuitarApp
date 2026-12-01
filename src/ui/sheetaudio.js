@@ -3,7 +3,7 @@
 // until they are there the notes use the synth, so a tap is never mute. `onStatus` gets the engine status ({ state, ... }).
 
 import { createGuitarEngine } from '../samplevoice.js';
-import { isSound, DEFAULT_SOUND } from '../samples.js';
+import { isSound, DEFAULT_SOUND, RELEASE_CUT_SEC } from '../samples.js';
 
 export function createSheetAudio({ instrument = DEFAULT_SOUND, onStatus = null } = {}) {
   let ctx = null;
@@ -37,9 +37,10 @@ export function createSheetAudio({ instrument = DEFAULT_SOUND, onStatus = null }
     play(notes, { cut = false, tag = '' } = {}) {
       if (!notes.length || !ensure()) return false;
       engine.ready().catch(() => {});
-      if (cut) engine.silence(false);
+      if (cut) engine.silence(false, RELEASE_CUT_SEC); // the old chord fades under the new one
       const t0 = ctx.currentTime + 0.02;
-      for (const n of notes) engine.play(n, t0 + n.startSec);
+      // a hand is never exact: a couple of milliseconds and a few percent of force off, differently at every stroke
+      for (const n of notes) engine.play(n.vel > 0 && !n.exact ? { ...n, vel: Math.min(1, n.vel * (0.95 + Math.random() * 0.1)) } : n, t0 + n.startSec + (n.exact ? 0 : Math.random() * 0.004));
       plays.push({ tag, notes: notes.length, hz: notes.map((n) => Math.round(n.hz * 10) / 10), mode: engine.stats().mode, at: Date.now() });
       if (plays.length > 200) plays.shift();
       return true;
