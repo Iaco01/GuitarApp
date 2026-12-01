@@ -61,7 +61,22 @@ export function validateSheetData(sh) {
   return errors;
 }
 
-// Repairs a half written sheet so that it always loads (pure).
+// Round 19: the frets of a chord are relative to the capo (0 = open string = the capo). Sheets saved before that may hold the frets
+// the player tapped on a neck numbered from the nut, i.e. "absolute" ones (capo 9, a finger at 10 meaning relative 1). Such a chord is
+// recognised when every fretted note lies above the capo and the shape cannot be read as a relative one: it has an open string
+// (open strings together with a first finger beyond the 3rd are not a hand position) or starts at the 8th fret or higher.
+// Only capos from the 4th are looked at: below it the two readings of a shape are too often both plausible.
+export const SHEET_ABS_MIN_CAPO = 4;
+export function looksAbsolute(frets, capo) {
+  if (!(capo >= SHEET_ABS_MIN_CAPO)) return false;
+  const fretted = frets.filter((f) => f !== 'x' && f > 0);
+  if (!fretted.length) return false;
+  const low = Math.min(...fretted);
+  if (!(low > capo)) return false;
+  return frets.includes(0) || low >= 8;
+}
+
+// Repairs a half written sheet so that it always loads (pure). Sheets without `fretBase: 'capo'` get their absolute chords converted.
 export function normalizeSheetData(sh) {
   const src = sh && typeof sh === 'object' && !Array.isArray(sh) ? sh : {};
   const capo = Number.isInteger(src.capo) ? Math.min(12, Math.max(0, src.capo)) : 0;
@@ -75,13 +90,17 @@ export function normalizeSheetData(sh) {
       const f = Array.isArray(c.fingers) ? c.fingers[i] : null;
       return Number.isInteger(f) && f >= 1 && f <= 4 && frets[i] !== 'x' && frets[i] > 0 ? f : null;
     });
-    const b = c.barre;
+    let b = c.barre;
+    if (src.fretBase !== 'capo' && looksAbsolute(frets, capo)) {
+      for (let i = 0; i < 6; i++) if (frets[i] !== 'x' && frets[i] > 0) frets[i] -= capo;
+      if (b && Number.isInteger(b.fret)) b = { ...b, fret: b.fret - capo };
+    }
     const barre = b && Number.isInteger(b.fret) && b.fret >= 1 && Number.isInteger(b.from) && Number.isInteger(b.to) && b.from >= 0 && b.to <= 5 && b.from < b.to ? { fret: b.fret, from: b.from, to: b.to } : null;
     let id = typeof c.id === 'string' && c.id && !seen.has(c.id) ? c.id : modelUuid();
     seen.add(id);
     return { id, name: typeof c.name === 'string' ? c.name : '', nameAuto: c.nameAuto !== false, fingersManual: c.fingersManual === true, frets, fingers, barre };
   });
-  const out = { ...src, capo, tuning: Array.isArray(src.tuning) && src.tuning.length === 6 && src.tuning.every(Number.isFinite) ? src.tuning.slice() : SHEET_TUNING.slice(), chords };
+  const out = { ...src, capo, tuning: Array.isArray(src.tuning) && src.tuning.length === 6 && src.tuning.every(Number.isFinite) ? src.tuning.slice() : SHEET_TUNING.slice(), chords, fretBase: 'capo' };
   if (typeof out.sound !== 'string') delete out.sound;
   return out;
 }

@@ -1,10 +1,11 @@
 // Chord sheets (round 17, pure, runs in Node): a sheet is a song of kind 'sheet' holding chords drawn on a fretboard.
 //
-// SheetChord = { id, name, nameAuto, frets: [6 x 'x' | 0..15] from the low E string (0 = open, relative to the capo),
-// fingers: [6 x null | 1..4], barre: null | { fret, from, to } }. Every operation returns a new object.
+// SheetChord = { id, name, nameAuto, frets: [6 x 'x' | 0..15] from the low E string, RELATIVE TO THE CAPO (0 = open string = the
+// capo itself, 1 = the first fret above the capo: the same numbers as in a tab), fingers: [6 x null | 1..4], barre: null | { fret,
+// from, to } }. The notes that sound are tuning + capo + fret. Every operation returns a new object.
 
 import { createSong, SHEET_TUNING } from './model.js';
-import { identifyChord } from './chordrec.js';
+import { identifyChord, chordNoteName } from './chordrec.js';
 import { getChordShapes, defaultFingers } from './chords-db.js';
 import { parseChord } from './chord.js';
 import { transposeChord } from './transpose.js';
@@ -24,15 +25,15 @@ export function createSheet({ title = 'Nuova scheda', capo = 0 } = {}) {
   return createSong({
     kind: 'sheet',
     title,
-    sheet: { capo, tuning: SHEET_TUNING.slice(), chords: [] },
+    sheet: { capo, tuning: SHEET_TUNING.slice(), chords: [], fretBase: 'capo' },
   });
 }
 
 const sameDeep = (v) => JSON.parse(JSON.stringify(v));
 
-// The recogniser name of the notes without the capo, '' when it names nothing.
-function autoName(c) {
-  const midi = chordMidi(c, 0);
+// The recogniser name of the notes with the given capo ('' when fewer than two notes sound: a single note is named by chordLabel).
+function autoName(c, capo = 0) {
+  const midi = chordMidi(c, capo);
   const r = midi.length >= 2 ? identifyChord(midi) : null;
   return r ? r.name : '';
 }
@@ -55,7 +56,7 @@ function finish(c) {
       for (const i of at) out.fingers[i] = 1;
     } else out.barre = null;
   }
-  if (out.nameAuto) out.name = autoName(out);
+  if (out.nameAuto) out.name = autoName(out); // the name of the fingering without the capo, a cache: the card asks chordLabel with the capo
   return out;
 }
 
@@ -182,24 +183,44 @@ export function chordMidi(chord, capo = 0, tuning = SHEET_TUNING) {
   return chordNotes(chord, capo, tuning).map((n) => n.midi);
 }
 
-// { shape: name of the notes without the capo or '?', sounds: the real name with the capo (null without it or when unnamed) }.
+// The names of a chord: { sounds: the chord that really sounds (strings + capo + frets), shape: the name of the fingering without the
+// capo, '?' when nothing sounds }.
 export function chordNames(chord, capo = 0) {
-  const shape = autoName(chord) || '?';
-  let sounds = null;
-  if (capo > 0 && shape !== '?') {
-    const m = chordMidi(chord, capo);
-    const r = m.length >= 2 ? identifyChord(m) : null;
-    sounds = r ? r.name : null;
-  }
-  return { shape, sounds };
+  const shape = soundName(chord, 0);
+  return { shape, sounds: capo > 0 ? soundName(chord, capo) : shape };
 }
 
-// What the card shows: the name (typed or recognised) and how it sounds with the capo.
+// The name of what sounds: the recogniser for two or more notes, the note for one ("Nota E"), '?' when the strings are all muted.
+function soundName(chord, capo) {
+  const midi = chordMidi(chord, capo);
+  if (!midi.length) return '?';
+  if (midi.length === 1) return 'Nota ' + chordNoteName(midi[0]);
+  const r = identifyChord(midi);
+  return r ? r.name : '?';
+}
+
+// What the card shows: `name` is the chord that really sounds, `shape` the name of the fingering without the capo ("forma di C"; only
+// with a capo, and only when it differs from `name`, else null). A typed name is the name of the shape (as in a chart written for
+// the capo), so with a capo the main name is that one moved up by the capo; a typed name that is not a chord name stays as typed.
+// `interval` is set for two-note chords ("quinta giusta").
 export function chordLabel(chord, capo = 0) {
-  const names = chordNames(chord, capo);
-  if (chord.nameAuto || !chord.name) return { name: names.shape, sounds: names.sounds };
-  const sounds = capo > 0 && parseChord(chord.name) ? transposeChord(chord.name, capo, { preferFlats: true }) : null;
-  return { name: chord.name, sounds };
+  const auto = chord.nameAuto || !chord.name;
+  const sounds = soundName(chord, capo);
+  let name = sounds;
+  let shape = null;
+  if (auto) {
+    if (capo > 0) shape = soundName(chord, 0);
+  } else {
+    name = chord.name;
+    if (capo > 0) {
+      shape = chord.name;
+      if (parseChord(chord.name)) name = transposeChord(chord.name, capo, { preferFlats: true });
+    }
+  }
+  if (shape === '?' || shape === name) shape = null;
+  const midi = chordMidi(chord, capo);
+  const r = auto && midi.length === 2 ? identifyChord(midi) : null;
+  return { name, shape, interval: r && r.interval ? r.interval : null };
 }
 
 const SHEET_ROOTS = ['C', 'C#', 'Db', 'D', 'D#', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'G#', 'Ab', 'A', 'A#', 'Bb', 'B'];

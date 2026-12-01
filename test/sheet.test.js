@@ -103,22 +103,24 @@ test('toggleOpen alternates open and muted; a finger turns into a mute', () => {
   assert.equal(c.fingers[1], null);
 });
 
-test('chordNames: Am with and without capo', () => {
+test('chordNames: the chord that sounds and the name of the shape', () => {
   const am = fromFrets('x 0 2 2 1 0');
-  assert.deepEqual(chordNames(am, 0), { shape: 'Am', sounds: null });
+  assert.deepEqual(chordNames(am, 0), { shape: 'Am', sounds: 'Am' });
   assert.deepEqual(chordNames(am, 2), { shape: 'Am', sounds: 'Bm' });
 });
 
-test('chordNames: unrecognised or empty chords are "?" and never throw (review point 4)', () => {
+test('chordNames: muted, single and odd chords never throw and never give "?" for two notes', () => {
   const muted = fromFrets('x x x x x x');
-  assert.deepEqual(chordNames(muted, 0), { shape: '?', sounds: null });
-  assert.deepEqual(chordNames(muted, 3), { shape: '?', sounds: null });
+  assert.deepEqual(chordNames(muted, 0), { shape: '?', sounds: '?' });
+  assert.deepEqual(chordNames(muted, 3), { shape: '?', sounds: '?' });
   const one = fromFrets('x 3 x x x x');
-  assert.equal(chordNames(one, 0).shape, '?');
+  assert.equal(chordNames(one, 0).shape, 'Nota C');
+  assert.equal(chordNames(one, 2).sounds, 'Nota D');
   assert.deepEqual(chordMidi(one, 0), [48]);
   const odd = fromFrets('1 1 1 1 1 1');
   assert.equal(typeof chordNames(odd, 0).shape, 'string');
   assert.deepEqual(chordMidi(muted, 0), []);
+  assert.notEqual(chordNames(fromFrets('x 0 x x x 1'), 0).shape, '?');
 });
 
 test('the auto name is stored and follows the edits; a typed name sticks', () => {
@@ -134,13 +136,33 @@ test('the auto name is stored and follows the edits; a typed name sticks', () =>
   assert.equal(c.nameAuto, true);
 });
 
-test('chordLabel: the name on the card and what it sounds like with the capo (review point 3)', () => {
+test('chordLabel: the main name is the chord that sounds, the shape is secondary (round 19)', () => {
   const am = fromFrets('x 0 2 2 1 0');
-  assert.deepEqual(chordLabel(am, 0), { name: 'Am', sounds: null });
-  assert.deepEqual(chordLabel(am, 2), { name: 'Am', sounds: 'Bm' });
+  assert.deepEqual(chordLabel(am, 0), { name: 'Am', shape: null, interval: null });
+  assert.deepEqual(chordLabel(am, 2), { name: 'Bm', shape: 'Am', interval: null });
   const typed = setChordName(am, 'Am7');
-  assert.deepEqual(chordLabel(typed, 2), { name: 'Am7', sounds: 'Bm7' });
-  assert.deepEqual(chordLabel(chordFromFrets(['x', 'x', 'x', 'x', 'x', 'x']), 0), { name: '?', sounds: null });
+  assert.deepEqual(chordLabel(typed, 2), { name: 'Bm7', shape: 'Am7', interval: null });
+  assert.deepEqual(chordLabel(typed, 0), { name: 'Am7', shape: null, interval: null });
+  assert.deepEqual(chordLabel(setChordName(am, 'La minore'), 2), { name: 'La minore', shape: null, interval: null }); // not a chord name: stays as typed
+  assert.equal(chordLabel(chordFromFrets(['x', 'x', 'x', 'x', 'x', 'x']), 0).name, '?');
+  assert.equal(chordLabel(fromFrets('0 2 x x x x'), 0).interval, 'quinta giusta');
+});
+
+test('names with the capo: the shapes of the user screenshot, at capo 0, 2, 5, 9 and 12', () => {
+  const rows = [
+    ['0 3 2 0 1 0', { 0: ['C/E', null], 2: ['D/F#', 'C/E'], 5: ['F/A', 'C/E'], 9: ['A/C#', 'C/E'], 12: ['C/E', 'C/E'] }],
+    ['0 0 2 0 1 0', { 0: ['Am7/E', null], 2: ['Bm7/F#', 'Am7/E'], 5: ['Dm7/A', 'Am7/E'], 9: ['F#m7/C#', 'Am7/E'], 12: ['Am7/E', 'Am7/E'] }],
+    ['0 0 3 2 1 0', { 0: ['Fmaj7/E', null], 2: ['Gmaj7/F#', 'Fmaj7/E'], 5: ['Bbmaj7/A', 'Fmaj7/E'], 9: ['Dmaj7/C#', 'Fmaj7/E'], 12: ['Fmaj7/E', 'Fmaj7/E'] }],
+    ['0 2 0 0 1 0', { 0: ['Cmaj9/E', null], 9: ['Amaj9/C#', 'Cmaj9/E'] }],
+  ];
+  for (const [frets, perCapo] of rows) {
+    const c = fromFrets(frets);
+    for (const [capo, [name, shape]] of Object.entries(perCapo)) {
+      const lab = chordLabel(c, Number(capo));
+      assert.equal(lab.name, name, `${frets} capo ${capo}`);
+      assert.equal(lab.shape, Number(capo) === 12 ? null : shape, `${frets} capo ${capo} shape`);
+    }
+  }
 });
 
 test('chordMidi: G shape, capo 0 and 2', () => {
@@ -273,4 +295,27 @@ test('fingers follow the shape while it grows, unless the player chose a number'
   const before = am.fingers.slice();
   const more = toggleDot(am, 0, 3);
   assert.deepEqual(more.fingers.slice(1), before.slice(1));
+});
+
+test('legacy sheets: chords saved with absolute frets are converted once (round 19)', () => {
+  const mk = (capo, frets, extra = {}) => ({ capo, chords: [{ id: 'a', name: '', nameAuto: true, frets, fingers: [null, null, null, null, null, null], barre: null }], ...extra });
+  const conv = (sh) => migrateSong({ ...createSheet(), sheet: sh }).sheet;
+  // capo 9: open strings with fingers at 10-12 cannot be a hand position: absolute
+  assert.deepEqual(conv(mk(9, [0, 0, 11, 0, 10, 0])).chords[0].frets, [0, 0, 2, 0, 1, 0]);
+  // a barre high up, no open string, at the 8th fret or beyond
+  assert.deepEqual(conv(mk(9, ['x', 10, 12, 12, 12, 10])).chords[0].frets, ['x', 1, 3, 3, 3, 1]);
+  // relative shapes stay as they are
+  assert.deepEqual(conv(mk(9, [0, 3, 2, 0, 1, 0])).chords[0].frets, [0, 3, 2, 0, 1, 0]);
+  assert.deepEqual(conv(mk(2, ['x', 0, 2, 2, 2, 0])).chords[0].frets, ['x', 0, 2, 2, 2, 0]); // A shape at capo 2: min 2, not above the capo
+  assert.deepEqual(conv(mk(0, [0, 2, 2, 1, 0, 0])).chords[0].frets, [0, 2, 2, 1, 0, 0]);
+  assert.deepEqual(conv(mk(2, ['x', 0, 3, 3, 3, 0])).chords[0].frets, ['x', 0, 3, 3, 3, 0]); // low capos are never converted
+  // once flagged, a chord is not converted again
+  const done = conv(mk(9, [0, 0, 11, 0, 10, 0]));
+  assert.equal(done.fretBase, 'capo');
+  assert.deepEqual(migrateSong({ ...createSheet(), sheet: done }).sheet.chords[0].frets, [0, 0, 2, 0, 1, 0]);
+  assert.deepEqual(conv(mk(9, [0, 0, 11, 0, 10, 0], { fretBase: 'capo' })).chords[0].frets, [0, 0, 11, 0, 10, 0]);
+  // a barre moves with its chord
+  const b = conv({ ...mk(9, ['x', 10, 12, 12, 12, 10]), chords: [{ ...mk(9, ['x', 10, 12, 12, 12, 10]).chords[0], barre: { fret: 10, from: 1, to: 5 } }] }).chords[0];
+  assert.equal(b.barre.fret, 1);
+  assert.equal(createSheet().sheet.fretBase, 'capo');
 });
