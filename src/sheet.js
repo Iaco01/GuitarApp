@@ -9,10 +9,10 @@ import { identifyChord, chordNoteName } from './chordrec.js';
 import { getChordShapes, defaultFingers } from './chords-db.js';
 import { parseChord } from './chord.js';
 import { transposeChord } from './transpose.js';
+import { strumNotes } from './strum.js';
 
 export const SHEET_MAX_FRET = 15;
 export const SHEET_STRINGS = 6;
-export const SHEET_STAGGER_SEC = 0.012;
 
 let sheetIdCounter = 0;
 export function sheetId() {
@@ -275,12 +275,15 @@ export function presetChords(query) {
   });
 }
 
-// Notes for samplevoice.play: a strum from the low string up. `midi`: numbers (string = position) or { string, midi }.
-export function strumPlan(midi, { startSec = 0, staggerSec = SHEET_STAGGER_SEC, durSec = 2.5, vel = 0.8 } = {}) {
-  return midi.map((m, i) => {
-    const note = typeof m === 'number' ? m : m.midi;
-    return { hz: 440 * 2 ** ((note - 69) / 12), vel, startSec: startSec + i * staggerSec, endSec: startSec + i * staggerSec + durSec, string: typeof m === 'number' ? i : m.string };
+// Notes for samplevoice.play: a down strum from the low string up (shared with the tabs and the own songs, see strum.js).
+// `midi`: numbers (string = position) or { string, midi }.
+export function strumPlan(midi, { startSec = 0, durSec = 2.5, vel = 0.8, bpm = 100, dir = 'D' } = {}) {
+  const byString = [null, null, null, null, null, null];
+  midi.forEach((m, i) => {
+    const string = typeof m === 'number' ? i : m.string;
+    byString[string] = typeof m === 'number' ? m : m.midi;
   });
+  return strumNotes(byString, { startSec, durSec, vel, bpm, dir });
 }
 
 // ---- operations on the song (new object each time) ----

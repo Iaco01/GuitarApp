@@ -212,14 +212,16 @@ test('chordSuggestions: common chords for an empty query, prefixes otherwise', (
   assert.deepEqual(chordSuggestions('zz'), []);
 });
 
-test('strumPlan: six notes, low to high, 12 ms apart', () => {
+test('strumPlan: six notes, low to high, together (12-25 ms in all)', () => {
   const plan = strumPlan(chordMidi(fromFrets('3 2 0 0 0 3'), 0));
   assert.equal(plan.length, 6);
   for (let i = 1; i < 6; i++) assert.ok(plan[i].hz > plan[i - 1].hz);
+  const spread = plan[5].startSec - plan[0].startSec;
+  assert.ok(spread >= 0.012 - 1e-9 && spread <= 0.025 + 1e-9);
   plan.forEach((n, i) => {
-    assert.ok(Math.abs(n.startSec - i * 0.012) < 1e-9);
+    assert.ok(i === 0 || n.startSec > plan[i - 1].startSec);
     assert.ok(n.endSec > n.startSec);
-    assert.equal(n.vel, 0.8);
+    assert.ok(n.vel <= 0.8 && n.vel > 0.6);
     assert.equal(n.string, i);
   });
   assert.ok(Math.abs(plan[0].hz - 98) < 0.1);

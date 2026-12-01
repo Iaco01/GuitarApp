@@ -2,8 +2,8 @@
 // Karplus-Strong string as plain samples. The Web Audio side (voices, scheduling) is in synthvoice.js and player.js.
 
 import { tabRowTuning } from './tab.js';
+import { strumOffsets } from './strum.js';
 
-export const SYNTH_STAGGER_SEC = 0.011; // between the strings of a strummed column, low to high
 export const SYNTH_TAIL_SEC = 0.35; // a note that rings to the end of its measure goes on this long
 export const SYNTH_MUTE_SEC = 0.07;
 
@@ -40,6 +40,7 @@ export function buildNotePlan(song, timeline, { guide = song.tab.guide, parts = 
   const capo = Number.isInteger(song.capo) ? song.capo : 0;
   const tuning = song.tab.tuning && song.tab.tuning.midi;
   const play = parts || [guide];
+  const bpm = Number(song.tab.bpm) || 100;
   const plan = [];
   for (const ev of timeline.events) {
     const guideSec = song.tab.parts[guide].sections[ev.sectionRef];
@@ -63,7 +64,7 @@ export function buildNotePlan(song, timeline, { guide = song.tab.guide, parts = 
         if (up) stack = stack.slice().reverse();
         const rnd = human ? hrand(ev.startBeat * 131 + ci * 17 + pi * 7 + ev.measureIndex) : null;
         const jitter = rnd ? rnd() * 0.004 : 0;
-        const stagger = !human ? SYNTH_STAGGER_SEC : up ? 0.008 + (rnd() + 1) * 0.0015 : 0.0105 + (rnd() + 1) * 0.0025;
+        const offsets = strumOffsets(stack.length, bpm); // "together": 12-25 ms in all, whatever the speed
         stack.forEach((n, k) => {
           const midi = tabNoteMidi(tuning, rowCount, n.string, capo, n.fret === null ? 0 : n.fret);
           let vel = 0.9 / Math.sqrt(stack.length);
@@ -74,7 +75,7 @@ export function buildNotePlan(song, timeline, { guide = song.tab.guide, parts = 
           }
           notes.push({
             baseStart: t0,
-            startSec: Math.max(0, t0 + jitter) + Math.min(k, 5) * stagger,
+            startSec: Math.max(0, t0 + jitter) + offsets[k],
             endSec: 0,
             hz: midiToHz(midi),
             midi,

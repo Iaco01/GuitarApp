@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { midiToHz, tabNoteMidi, buildNotePlan, renderPluck, estimatePitch, SYNTH_STAGGER_SEC } from '../src/tabsynth.js';
+import { midiToHz, tabNoteMidi, buildNotePlan, renderPluck, estimatePitch } from '../src/tabsynth.js';
 import { parseTabText, TAB_STANDARD_MIDI } from '../src/tab.js';
 import { buildTabTimeline } from '../src/tabplay.js';
 import { createNoteScheduler } from '../src/player.js';
@@ -59,10 +59,12 @@ test('plan: one note per fret written, strums staggered from the bass up, durati
   assert.equal(plan.length, expected);
   const ev0 = tl.events[0];
   const first = plan.filter((n) => n.startSec < ev0.startSec + m0.columns[0].pos * ev0.durSec + 0.2 && n.startSec <= ev0.startSec + ev0.durSec);
-  // Am7 shape x 0 2 0 1 0: 5 notes in the first column, bass first, 11 ms apart
+  // Am7 shape x 0 2 0 1 0: 5 notes in the first column, bass first, together
   const col0 = plan.slice(0, 5);
   assert.deepEqual(col0.map((n) => n.string), [4, 3, 2, 1, 0]);
-  for (let i = 1; i < 5; i++) assert.ok(Math.abs(col0[i].startSec - col0[i - 1].startSec - SYNTH_STAGGER_SEC) < 1e-9);
+  for (let i = 1; i < 5; i++) assert.ok(col0[i].startSec > col0[i - 1].startSec);
+  const spread = col0[4].startSec - col0[0].startSec; // round 20: the strings start together, 12-25 ms in all
+  assert.ok(spread >= 0.012 - 1e-9 && spread <= 0.025 + 1e-9, 'spread ' + spread);
   assert.ok(Math.abs(col0[0].hz - midiToHz(45)) < 1e-6, 'A string open');
   assert.ok(first.length >= 5);
   // sorted
@@ -142,7 +144,7 @@ test('note scheduler: lookahead, the same clock as the clicks, loop, seek', () =
   assert.deepEqual(seen.map((s) => s[1]).slice(0, 4), [0, 0.5, 1, 1.5]);
 });
 
-test('humanised strums (round 16): strings 8-16 ms apart in the order of the stroke, down from the bass, up from the treble', () => {
+test('humanised strums (rounds 16, 20): strings together (12-25 ms in all) in the order of the stroke, down from the bass, up from the treble', () => {
   const song = parseTabText(demoTabText());
   song.tab.bpm = 96;
   const plan = buildNotePlan(song, buildTabTimeline(song, {}), { guide: 0, human: true });
@@ -158,7 +160,8 @@ test('humanised strums (round 16): strings 8-16 ms apart in the order of the str
   let up = 0;
   for (const g of strums) {
     const gaps = g.slice(1).map((n, i) => (n.startSec - g[i].startSec) * 1000);
-    assert.ok(gaps.every((x) => x >= 7.9 && x <= 16), 'gaps ' + gaps.map((x) => x.toFixed(1)).join(','));
+    const total = g[g.length - 1].startSec - g[0].startSec;
+    assert.ok(total <= 0.025 + 1e-9 && gaps.every((x) => x > 0), 'gaps ' + gaps.map((x) => x.toFixed(1)).join(','));
     const lowFirst = g[0].midi < g[g.length - 1].midi;
     if (lowFirst) down++; else up++;
   }
