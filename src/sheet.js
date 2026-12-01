@@ -89,6 +89,16 @@ export function clearBarre(chord) {
   return finish(c);
 }
 
+// Takes the barre away but keeps its notes as single fingers (the numbers are recomputed by the caller).
+function releaseBarre(chord) {
+  const c = finish(chord);
+  const b = c.barre;
+  if (!b) return c;
+  for (let i = b.from; i <= b.to; i++) if (c.frets[i] === b.fret) c.fingers[i] = null;
+  c.barre = null;
+  return finish(c);
+}
+
 // Tap on a cell. Empty cell: a finger (replacing the one of that string). On a finger: the number goes 1-2-3-4, then it is freed.
 export function toggleDot(chord, string, fret) {
   let c = finish(chord);
@@ -123,8 +133,9 @@ export function toggleOpen(chord, string) {
 }
 
 // A barre on `fret` over the strings from..to (either order, at least two) with finger 1. Higher notes already there stay.
+// A barre that was already there is replaced: its notes outside the new one (or above it) stay as single fingers, nothing is lost silently.
 export function setBarre(chord, fret, from, to) {
-  let c = clearBarre(chord);
+  let c = releaseBarre(chord);
   const a = Math.max(0, Math.min(from, to));
   const b = Math.min(SHEET_STRINGS - 1, Math.max(from, to));
   if (b - a < 1 || !(fret >= 1 && fret <= SHEET_MAX_FRET)) return c;
@@ -191,19 +202,34 @@ export function chordLabel(chord, capo = 0) {
   return { name: chord.name, sounds };
 }
 
-const SHEET_ROOTS = ['C', 'C#', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+const SHEET_ROOTS = ['C', 'C#', 'Db', 'D', 'D#', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'G#', 'Ab', 'A', 'A#', 'Bb', 'B'];
+const SHEET_SUS = ['Dsus4', 'Asus4', 'Esus4', 'Csus4', 'Gsus4', 'Dsus2', 'Asus2', 'Csus2', 'Esus2', 'Gsus2'];
 const SHEET_QUALITIES = ['', 'm', '7', 'm7', 'maj7', 'sus4', 'sus2', 'dim', 'aug', '6', 'add9', '9'];
 export const SHEET_COMMON = ['C', 'G', 'D', 'A', 'E', 'F', 'Am', 'Em', 'Dm', 'Bm', 'C7', 'G7'];
 
 function normalizeQuery(q) {
   const t = String(q || '').trim().replace(/\s+/g, '');
-  return t ? t[0].toUpperCase() + t.slice(1) : '';
+  if (!t) return '';
+  const n = t[0].toUpperCase() + t.slice(1);
+  const big = /^([A-G][#b]?)M$/.exec(n); // "AM" is typed with the shift still down: it means Am
+  return big ? big[1] + 'm' : n;
+}
+
+// Up to `max` close names for a query that names nothing: the chips of the same root, else the common ones.
+export function nearbyChords(query, max = 3) {
+  const near = chordSuggestions(query, max).slice(0, max);
+  if (near.length >= max) return near;
+  const root = (/^[A-Ga-g][#b]?/.exec(String(query || '').trim()) || [''])[0];
+  const more = (root ? chordSuggestions(root[0].toUpperCase() + root.slice(1), 12) : []).concat(SHEET_COMMON);
+  for (const n of more) if (near.length < max && !near.includes(n)) near.push(n);
+  return near;
 }
 
 // Chord names to offer while typing: the usual ones for an empty query, else the names that start with it.
 export function chordSuggestions(query, max = 12) {
   const q = normalizeQuery(query);
   if (!q) return SHEET_COMMON.slice();
+  if (/^sus[24]?$/i.test(q)) return SHEET_SUS.filter((n) => n.toLowerCase().endsWith(q.toLowerCase().slice(3)) || q.length === 3).slice(0, max);
   const qRoot = (/^[A-G][#b]?/.exec(q) || [''])[0];
   const out = [];
   for (const r of SHEET_ROOTS) for (const ql of SHEET_QUALITIES) {

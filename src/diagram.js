@@ -60,7 +60,9 @@ export function renderDiagramSvg(shape, { size = 64, label = '', theme = '', fin
   // barres
   for (const b of shape.barres || []) {
     const y = rowY(b.fret);
-    parts.push(`<rect x="${dgNum(sx(b.from) - DG_DOT_R)}" y="${dgNum(y - DG_DOT_R)}" width="${dgNum(sx(b.to) - sx(b.from) + 2 * DG_DOT_R)}" height="${dgNum(2 * DG_DOT_R)}" rx="${DG_DOT_R}" fill="currentColor"/>`);
+    if (b.to <= b.from) continue; // a single string is just a dot (drawn below)
+    // the bar stays between the outer strings (it used to stick out by a dot radius on both sides)
+    parts.push(`<rect x="${dgNum(sx(b.from))}" y="${dgNum(y - DG_DOT_R)}" width="${dgNum(sx(b.to) - sx(b.from))}" height="${dgNum(2 * DG_DOT_R)}" rx="${DG_DOT_R}" fill="currentColor"/>`);
   }
   // dots and markers
   shape.frets.forEach((f, i) => {
@@ -69,7 +71,7 @@ export function renderDiagramSvg(shape, { size = 64, label = '', theme = '', fin
       parts.push(`<path d="M${dgNum(x - 4)} ${top - 12}l8 8m0-8l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`);
     } else if (f === 0) {
       parts.push(`<circle cx="${dgNum(x)}" cy="${top - 8}" r="4" fill="none" stroke="currentColor" stroke-width="2"/>`);
-    } else {
+    } else if (!(shape.barres || []).some((b) => b.to > b.from && b.fret === f && i >= b.from && i <= b.to)) {
       parts.push(`<circle cx="${dgNum(x)}" cy="${dgNum(rowY(f))}" r="${DG_DOT_R}" fill="currentColor"/>`);
     }
   });
