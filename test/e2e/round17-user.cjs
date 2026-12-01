@@ -24,7 +24,8 @@ const THINK = 700;
     await page.goto(srv.url + 'index.html');
     return { ctx, page };
   };
-  const names = (page) => page.evaluate(() => [...document.querySelectorAll('.sc[data-id] .sc-name')].map((e) => e.textContent));
+  // the SHAPE names (round 19: under a capo the big name is the sounding chord, the shape is the small line)
+  const names = (page) => page.evaluate(() => [...document.querySelectorAll('.sc[data-id]')].map((c) => { const sh = c.querySelector('.sc-shape').textContent; return /^forma di /.test(sh) ? sh.slice(9) : c.querySelector('.sc-name').textContent; }));
 
   for (const dev of ['iPhone SE (3rd gen)', 'iPhone 13']) {
     const { ctx, page } = await mk(devices[dev]);
