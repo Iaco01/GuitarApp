@@ -318,8 +318,8 @@ test('own songs: migrateSong keeps kind own, validation, export and import keep 
 });
 
 test('library line and palette additions', () => {
-  assert.equal(ownLibraryMeta({ ownBpm: 92, ownMeter: '4/4', ownBars: 8 }), 'Brano proprio · ♩=92 · 4/4 · 8 battute');
-  assert.equal(ownLibraryMeta({ ownBpm: 60, ownMeter: '6/8', ownBars: 1 }), 'Brano proprio · ♩.=60 · 6/8 · 1 battuta');
+  assert.equal(ownLibraryMeta({ ownBpm: 92, ownMeter: '4/4', ownBars: 8 }), 'Brano proprio · 92 BPM · 4/4 · 8 battute');
+  assert.equal(ownLibraryMeta({ ownBpm: 60, ownMeter: '6/8', ownBars: 1 }), 'Brano proprio · 60 BPM · 6/8 · 1 battuta');
   let s = createOwnSong({ sheet: sheetWith(2) });
   const r = addToPalette(s, chordFromFrets(f('x x 0 2 3 2')));
   assert.equal(r.song.own.palette.length, 3);

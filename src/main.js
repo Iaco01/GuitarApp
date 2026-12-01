@@ -8,6 +8,7 @@ import { showLibraryScreen, formatDateTimeIt } from './ui/library.js';
 import { showSongScreen, applyTheme, leaveSongScreen } from './ui/songview.js';
 import { showTabScreen, leaveTabScreen } from './ui/tabview.js';
 import { showSheetScreen, leaveSheetScreen } from './ui/sheetview.js';
+import { showOwnScreen, leaveOwnScreen } from './ui/ownview.js';
 import { readPdfText } from './pdf.js';
 import { parseTabText, normalizeTab } from './tab.js';
 
@@ -92,6 +93,18 @@ function routeNow(message) {
   leaveSongScreen();
   leaveTabScreen();
   leaveSheetScreen();
+  leaveOwnScreen();
+  const om = /^#\/own\/([^/]+)$/.exec(window.location.hash);
+  if (om) {
+    const stored = getSong(decodeURIComponent(om[1]));
+    if (stored && stored.kind === 'own') {
+      window.scrollTo(0, 0);
+      markOpened(stored.id);
+      showOwnScreen(appRoot, stored, { onBack: () => { window.location.hash = '#/'; } });
+      return;
+    }
+    message = 'Brano non trovato';
+  }
   const sm = /^#\/sheet\/([^/]+)$/.exec(window.location.hash);
   if (sm) {
     const stored = getSong(decodeURIComponent(sm[1]));
@@ -106,7 +119,11 @@ function routeNow(message) {
   const m = /^#\/song\/(.+)$/.exec(window.location.hash);
   if (m) {
     const stored = getSong(decodeURIComponent(m[1]));
-    const song = stored && stored.kind !== 'sheet' ? migrateSong(stored) : null;
+    const song = stored && stored.kind !== 'sheet' && stored.kind !== 'own' ? migrateSong(stored) : null;
+    if (stored && stored.kind === 'own') {
+      window.location.replace('#/own/' + encodeURIComponent(stored.id));
+      return;
+    }
     if (stored && stored.kind === 'sheet') {
       window.location.replace('#/sheet/' + encodeURIComponent(stored.id));
       return;

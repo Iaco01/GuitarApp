@@ -392,21 +392,25 @@ export function setSub(song, sub) {
 
 // ---- play ----
 
-// The order unrolled: [{ sectionIndex, barIndex, rep, orderIndex }] for every bar played.
+// The order unrolled: [{ sectionIndex, barIndex, rep, orderIndex }] for every bar played (orderIndex: place among the entries of the order).
 export function ownPlayedBars(song) {
   const out = [];
-  song.own.order.forEach((e, orderIndex) => {
+  let orderIndex = -1;
+  for (const e of song.own.order) {
     const sectionIndex = song.own.sections.findIndex((x) => x.id === e.sectionId);
-    if (sectionIndex < 0) return;
+    if (sectionIndex < 0) continue;
+    orderIndex++;
     for (let rep = 0; rep < e.times; rep++) song.own.sections[sectionIndex].bars.forEach((_, barIndex) => out.push({ sectionIndex, barIndex, rep, orderIndex }));
-  });
+  }
   return out;
 }
 export const ownTotalBars = (song) => ownPlayedBars(song).length;
 
-// The time grid of the song at `speed`: { bars: [{ startSec, endSec, sectionIndex, barIndex, rep, orderIndex }], cells: [{ timeSec,
-// endSec, barIdx, cellIdx, value, chordId }], beats: [{ index, timeSec, sectionIndex, eventIndex, beatInBar, isDownbeat }], totalSec }.
-// `barIdx` is the index in `bars`; `eventIndex` of a beat too.
+// The time grid of the song at `speed`, in the shape of the other timelines (events = one per bar, beats, sections = one per entry of
+// the order, so that the player of the tabs, its clicks and its loop work unchanged):
+// { bars: [{ startSec, endSec, sectionIndex, barIndex, rep, orderIndex }], cells: [{ timeSec, endSec, barIdx, cellIdx, value, chordId }],
+// events, beats: [{ index, timeSec, sectionIndex (of the order), eventIndex, beatInBar, isDownbeat }], sections, totalSec, totalBeats }.
+// `barIdx` is the index in `bars` (= the index of the event).
 export function buildOwnTimeline(song, { speed = 1 } = {}) {
   const sp = speed > 0 ? speed : 1;
   const { meter, sub } = song.own;
@@ -417,15 +421,26 @@ export function buildOwnTimeline(song, { speed = 1 } = {}) {
   const bars = [];
   const cells = [];
   const beats = [];
+  const events = [];
+  const sections = [];
   ownPlayedBars(song).forEach((pb, k) => {
-    const bar = song.own.sections[pb.sectionIndex].bars[pb.barIndex];
+    const sec = song.own.sections[pb.sectionIndex];
+    const bar = sec.bars[pb.barIndex];
     const start = k * barSec;
     bars.push({ ...pb, startSec: start, endSec: start + barSec });
+    events.push({ ref: `${pb.sectionIndex}.${pb.barIndex}.${pb.rep}`, name: '', mark: '', rest: false, sectionIndex: pb.orderIndex, sectionRef: pb.sectionIndex, measureIndex: pb.barIndex, startBeat: k * bpb, beats: bpb, startSec: start, durSec: barSec, bpm: song.own.bpm });
     const vals = barCells(song, bar);
     for (let c = 0; c < n; c++) cells.push({ timeSec: start + (c * barSec) / n, endSec: start + ((c + 1) * barSec) / n, barIdx: k, cellIdx: c, value: vals[c], chordId: chordAtCell(bar, c) });
-    for (let b = 0; b < bpb; b++) beats.push({ index: k * bpb + b, timeSec: start + b * spb, sectionIndex: pb.sectionIndex, eventIndex: k, beatInBar: b, isDownbeat: b === 0 });
+    for (let b = 0; b < bpb; b++) beats.push({ index: k * bpb + b, timeSec: start + b * spb, sectionIndex: pb.orderIndex, eventIndex: k, beatInBar: b, isDownbeat: b === 0 });
+    let ts = sections[pb.orderIndex];
+    if (!ts) {
+      ts = { index: pb.orderIndex, sectionRef: pb.sectionIndex, name: sec.name, startSec: start, endSec: start, startBeat: k * bpb, endBeat: k * bpb, bpm: song.own.bpm, savedBpm: song.own.bpm, scale: 1, spb, anchored: false };
+      sections[pb.orderIndex] = ts;
+    }
+    ts.endSec = start + barSec;
+    ts.endBeat = (k + 1) * bpb;
   });
-  return { bars, cells, beats, totalSec: bars.length * barSec, speed: sp, barSec, cellsPerBeat: n / bpb };
+  return { bars, cells, events, beats, sections, totalSec: bars.length * barSec, totalBeats: bars.length * bpb, speed: sp, barSec, cellsPerBeat: n / bpb, warnings: [] };
 }
 
 const ownMidiByString = (chord, capo, tuning) => {
@@ -458,8 +473,8 @@ export function buildOwnNotePlan(song, timeline) {
   return plan;
 }
 
-// The line of the library row of an own song: "Brano proprio · ♩=92 · 4/4 · 8 battute".
+// The line of the library row of an own song: "Brano proprio · 92 BPM · 4/4 · 8 battute".
 export function ownLibraryMeta(entry) {
   const bars = entry.ownBars || 0;
-  return ['Brano proprio', (entry.ownMeter === '6/8' ? '♩.=' : '♩=') + (entry.ownBpm || OWN_DEFAULT_BPM), entry.ownMeter || '4/4', bars === 1 ? '1 battuta' : bars + ' battute'].join(' · ');
+  return ['Brano proprio', (entry.ownBpm || OWN_DEFAULT_BPM) + ' BPM', entry.ownMeter || '4/4', bars === 1 ? '1 battuta' : bars + ' battute'].join(' · ');
 }

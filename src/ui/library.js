@@ -4,6 +4,8 @@ import { domEl, domClear } from './dom.js';
 import { listLibrary, saveSong, deleteSong, getSettings, saveSettings, storageUsedBytes, getDevice, getDiag, listSongs, getSong } from '../storage.js';
 import { buildDiagnostics } from '../diagnostics.js';
 import { createSheet, sheetLibraryMeta } from '../sheet.js';
+import { createOwnSong, ownLibraryMeta } from '../own.js';
+import { ownPanel } from './ownui.js';
 import { filterLibrary, sortLibrary, SORT_MODES, buildExport, exportFileName, parseExport, planImport, applyImport } from '../libio.js';
 import { choiceDialog } from './dialog.js';
 import { openCalibration } from './calibrate.js';
@@ -92,6 +94,7 @@ export function showLibraryScreen(root, { onImportFile, onPasteTab = null, messa
   const songActions = domEl('div', { class: 'lib-actions' },
     importBtn,
     input,
+    domEl('button', { type: 'button', class: 'btn', id: 'btn-new-own', onclick: () => openNewOwn() }, '+ Nuovo brano'),
     onPasteTab ? domEl('button', { type: 'button', class: 'btn', id: 'btn-paste-tab', onclick: () => openPasteTab() }, 'Incolla una tab') : null);
   const sheetActions = domEl('div', { class: 'lib-actions' },
     domEl('button', { type: 'button', class: 'btn primary', id: 'btn-new-sheet', onclick: () => newSheet() }, '+ Nuova scheda'));
@@ -107,6 +110,32 @@ export function showLibraryScreen(root, { onImportFile, onPasteTab = null, messa
     } catch (err) {
       setMsg(err.message || String(err), true);
     }
+  }
+
+  // a new own song: built from the chords of a sheet (or ready chords), created and opened at once
+  function openNewOwn() {
+    const sheets = listLibrary().filter((e) => e.kind === 'sheet');
+    ownPanel('Nuovo brano', (card, close) => {
+      const go = (sheetId) => {
+        close();
+        try {
+          const sheet = sheetId ? getSong(sheetId) : null;
+          const song = createOwnSong({ title: sheet ? sheet.title : 'Nuovo brano', sheet });
+          const dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          song.view.theme = sheet && sheet.view ? sheet.view.theme : dark ? 'dark' : 'light';
+          const saved = saveSong(song);
+          window.location.hash = '#/own/' + encodeURIComponent(saved.id);
+        } catch (err) {
+          setMsg(err.message || String(err), true);
+        }
+      };
+      card.append(domEl('h2', { class: 'dlg-title' }, 'Nuovo brano'));
+      if (sheets.length) {
+        card.append(domEl('p', { class: 'muted' }, 'Da quale scheda prendo gli accordi?'));
+        for (const sh of sheets) card.append(domEl('button', { type: 'button', class: 'btn sv-item new-own-sheet', 'data-id': sh.id, onclick: () => go(sh.id) }, (sh.title || 'Senza titolo') + ' · ' + (sh.chordCount || 0) + (sh.chordCount === 1 ? ' accordo' : ' accordi')));
+      }
+      card.append(domEl('button', { type: 'button', class: 'btn sv-item', id: 'new-own-ready', onclick: () => go(null) }, 'Con accordi pronti (Do, Sol, La minore, Fa)'));
+    });
   }
 
   // a tab pasted as text (the alternative when the PDF cannot be read)
@@ -179,11 +208,12 @@ export function showLibraryScreen(root, { onImportFile, onPasteTab = null, messa
   }
   function rowOf(s) {
     const isSheet = s.kind === 'sheet';
-    const meta = isSheet ? sheetLibraryMeta(s) : [s.kind === 'tab' ? 'Tab' : '', s.artist, s.difficulty, formatDateIt(s.importedAt)].filter(Boolean).join(' · ');
+    const isOwn = s.kind === 'own';
+    const meta = isSheet ? sheetLibraryMeta(s) : isOwn ? ownLibraryMeta(s) : [s.kind === 'tab' ? 'Tab' : '', s.artist, s.difficulty, formatDateIt(s.importedAt)].filter(Boolean).join(' · ');
     const edited = s.timingSource === 'edited' || s.timingSource === 'recorded';
     return domEl('li', { 'data-id': s.id },
-      domEl('a', { class: 'song-row' + (isSheet ? ' sheet-row' : ''), href: (isSheet ? '#/sheet/' : '#/song/') + encodeURIComponent(s.id) },
-        domEl('span', { class: 'song-title' }, isSheet ? [domEl('span', { class: 'grid-ico', 'aria-hidden': 'true' }, '▦'), ' '] : null, s.title || 'Senza titolo'),
+      domEl('a', { class: 'song-row' + (isSheet ? ' sheet-row' : ''), href: (isSheet ? '#/sheet/' : isOwn ? '#/own/' : '#/song/') + encodeURIComponent(s.id) },
+        domEl('span', { class: 'song-title' }, isSheet ? [domEl('span', { class: 'grid-ico', 'aria-hidden': 'true' }, '▦'), ' '] : isOwn ? [domEl('span', { class: 'grid-ico', 'aria-hidden': 'true' }, '♫'), ' '] : null, s.title || 'Senza titolo'),
         domEl('span', { class: 'song-meta' }, meta),
         edited || s.hasAudio ? domEl('span', { class: 'song-badges' }, edited ? domEl('span', { class: 'badge', 'data-badge': 'durate' }, `durate ✓${s.bars ? ' · ' + s.bars + ' battute' : ''}`) : null, s.hasAudio ? domEl('span', { class: 'badge', 'data-badge': 'audio' }, audioPresent.has(s.id) ? (audioPresent.get(s.id) ? 'audio ✓' : 'audio mancante') : 'audio') : null) : null),
       domEl('button', {
@@ -228,7 +258,7 @@ export function showLibraryScreen(root, { onImportFile, onPasteTab = null, messa
     const allSheets = entries.length - allSongs;
     // the actions live in the sections (they are moved, not copied, so the file input keeps working)
     listHolder.append(
-      sectionOf('songs', 'Brani', songs, allSongs, songActions, 'Nessun brano. Tocca «Importa» per aprire una pagina di Ultimate Guitar salvata.'),
+      sectionOf('songs', 'Brani', songs, allSongs, songActions, 'Nessun brano. Importa una pagina di Ultimate Guitar salvata, oppure tocca «+ Nuovo brano» per costruirne uno tuo.'),
       sectionOf('sheets', 'Schede accordi', sheets, allSheets, sheetActions, 'Nessuna scheda. Tocca «+ Nuova scheda» per mettere insieme i tuoi accordi.'));
     for (const b of listHolder.querySelectorAll('.badge[data-badge="audio"]')) if (audioPresent.get(b.closest('li').getAttribute('data-id')) === false) b.classList.add('missing');
     checkAudioBadges();
