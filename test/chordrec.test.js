@@ -54,10 +54,10 @@ test('slash chords keep the lowest note', () => {
   assert.equal(name([3, 'x', 0, 0, 0, 3]), 'G');
 });
 
-test('a clash of two notes or a cluster that no name explains is not a chord', () => {
+test('one note is not a chord; a cluster that no quality explains is named approximately (round 19)', () => {
   assert.equal(identifyChord([40]), null);
-  assert.equal(identifyChord([40, 41, 42, 43]), null);
-  assert.equal(identifyChord([48, 49, 50]), null);
+  assert.ok(identifyChord([40, 41, 42, 43]).approx);
+  assert.ok(identifyChord([48, 49, 50]).approx);
   assert.equal(strumDirection(0, 4), 'D');
   assert.equal(strumDirection(0.125, 4), 'U');
   assert.equal(strumDirection(0.25, 4), 'D');
