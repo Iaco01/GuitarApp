@@ -214,95 +214,103 @@ export function showSheetScreen(root, songId) {
   const blockTouch = (e) => { if (dragging) e.preventDefault(); };
   document.addEventListener('touchmove', blockTouch, { passive: false });
 
+  // One gesture at a time: `st` belongs to the card that was pressed. The pointer is captured by the grid (not by the card), because
+  // moving the card in the DOM while it is reordered would drop a capture held by the card itself.
+  let st = null;
+  const cancelHold = () => { if (st) clearTimeout(st.timer); };
   function attachReorder(card, btn) {
-    let st = null;
-    const cancelHold = () => { if (st) clearTimeout(st.timer); };
     btn.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
-      st = { pid: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, drag: false, timer: setTimeout(() => startDrag(), SV_HOLD_MS) };
-    });
-    btn.addEventListener('pointermove', (e) => {
-      if (!st || e.pointerId !== st.pid) return;
-      st.x = e.clientX;
-      st.y = e.clientY;
-      if (!st.drag) {
-        if (Math.hypot(st.x - st.x0, st.y - st.y0) > SV_MOVE_PX) { cancelHold(); st = null; }
-        return;
-      }
-      e.preventDefault();
-      moveDrag();
-    });
-    const end = (e) => {
-      if (!st || e.pointerId !== st.pid) return;
       cancelHold();
-      if (st.drag) finishDrag(e.type === 'pointercancel');
-      st = null;
-    };
-    btn.addEventListener('pointerup', end);
-    btn.addEventListener('pointercancel', end);
-    btn.addEventListener('lostpointercapture', end);
-
-    function startDrag() {
-      if (!st) return;
-      st.drag = true;
-      try { btn.setPointerCapture(st.pid); } catch { /* the pointer may be gone */ }
-      const r = card.getBoundingClientRect();
-      const from = [...grid.querySelectorAll('.sc[data-id]')].indexOf(card);
-      dragging = { card, from, grabX: st.x - r.left, grabY: st.y - r.top, st };
-      card.classList.add('dragging');
-      grid.classList.add('reordering');
-      if (navigator.vibrate) { try { navigator.vibrate(15); } catch { /* ignore */ } }
-      moveDrag();
-      autoScroll();
+      st = { card, pid: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, drag: false, timer: setTimeout(() => startDrag(), SV_HOLD_MS) };
+    });
+  }
+  grid.addEventListener('pointermove', (e) => {
+    if (!st || e.pointerId !== st.pid) return;
+    st.x = e.clientX;
+    st.y = e.clientY;
+    if (!st.drag) {
+      if (Math.hypot(st.x - st.x0, st.y - st.y0) > SV_MOVE_PX) { cancelHold(); st = null; }
+      return;
     }
-    function moveDrag() {
-      if (!dragging || dragging.card !== card) return;
-      const { x, y } = st;
-      const others = [...grid.querySelectorAll('.sc[data-id]')].filter((c) => c !== card);
-      const target = others.find((c) => { const r = c.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
-      if (target) {
-        const all = [...grid.querySelectorAll('.sc[data-id]')];
-        const before = new Map(others.map((c) => [c, c.getBoundingClientRect()]));
-        if (all.indexOf(target) < all.indexOf(card)) grid.insertBefore(card, target);
-        else target.after(card);
-        for (const c of others) {
-          const a = before.get(c);
-          const b = c.getBoundingClientRect();
-          const dx = a.left - b.left;
-          const dy = a.top - b.top;
-          if (dx || dy) {
-            c.style.transition = 'none';
-            c.style.transform = `translate(${dx}px, ${dy}px)`;
-            requestAnimationFrame(() => requestAnimationFrame(() => { c.style.transition = 'transform .16s ease'; c.style.transform = ''; }));
-          }
+    e.preventDefault();
+    moveDrag();
+  });
+  const endGesture = (e) => {
+    if (!st || e.pointerId !== st.pid) return;
+    cancelHold();
+    const was = st;
+    st = null;
+    if (was.drag) finishDrag(was, e.type === 'pointercancel');
+  };
+  grid.addEventListener('pointerup', endGesture);
+  grid.addEventListener('pointercancel', endGesture);
+
+  function startDrag() {
+    if (!st) return;
+    const card = st.card;
+    st.drag = true;
+    try { grid.setPointerCapture(st.pid); } catch { /* the pointer may be gone */ }
+    const r = card.getBoundingClientRect();
+    const from = [...grid.querySelectorAll('.sc[data-id]')].indexOf(card);
+    dragging = { card, from, grabX: st.x - r.left, grabY: st.y - r.top };
+    card.classList.add('dragging');
+    grid.classList.add('reordering');
+    if (navigator.vibrate) { try { navigator.vibrate(15); } catch { /* ignore */ } }
+    moveDrag();
+    autoScroll();
+  }
+  function moveDrag() {
+    if (!dragging || !st) return;
+    const card = dragging.card;
+    const { x, y } = st;
+    const others = [...grid.querySelectorAll('.sc[data-id]')].filter((c) => c !== card);
+    // layout boxes (offset*), not the drawn ones: the cards that are sliding to their place must not count as being under the finger
+    const gr = grid.getBoundingClientRect();
+    const px = x - gr.left;
+    const py = y - gr.top;
+    const target = others.find((c) => { const l = c.offsetLeft - grid.offsetLeft; const t = c.offsetTop - grid.offsetTop; return px >= l && px <= l + c.offsetWidth && py >= t && py <= t + c.offsetHeight; });
+    if (target) {
+      const all = [...grid.querySelectorAll('.sc[data-id]')];
+      const before = new Map(others.map((c) => [c, c.getBoundingClientRect()]));
+      if (all.indexOf(target) < all.indexOf(card)) grid.insertBefore(card, target);
+      else target.after(card);
+      for (const c of others) {
+        const a = before.get(c);
+        const b = c.getBoundingClientRect();
+        const dx = a.left - b.left;
+        const dy = a.top - b.top;
+        if (dx || dy) {
+          c.style.transition = 'none';
+          c.style.transform = `translate(${dx}px, ${dy}px)`;
+          requestAnimationFrame(() => requestAnimationFrame(() => { c.style.transition = 'transform .16s ease'; c.style.transform = ''; }));
         }
       }
-      card.style.transform = 'none';
-      const r = card.getBoundingClientRect();
-      card.style.transform = `translate(${x - dragging.grabX - r.left}px, ${y - dragging.grabY - r.top}px) scale(1.04)`;
     }
-    function autoScroll() {
-      if (!dragging || dragging.card !== card) return;
-      const y = st ? st.y : 0;
-      if (y < 80) window.scrollBy(0, -14);
-      else if (y > window.innerHeight - 120) window.scrollBy(0, 14);
-      else { requestAnimationFrame(autoScroll); return; }
-      moveDrag();
-      requestAnimationFrame(autoScroll);
-    }
-    function finishDrag(cancelled) {
-      const d = dragging;
-      dragging = null;
-      card.classList.remove('dragging');
-      grid.classList.remove('reordering');
-      card.style.transform = '';
-      for (const c of grid.querySelectorAll('.sc')) { c.style.transition = ''; c.style.transform = ''; }
-      swallowClick = true;
-      setTimeout(() => { swallowClick = false; }, 60);
-      const to = [...grid.querySelectorAll('.sc[data-id]')].indexOf(card);
-      if (!cancelled && d && to !== d.from) commit(moveChord(song, d.from, to), 'move');
-      else paintGrid();
-    }
+    card.style.transform = 'none';
+    const r = card.getBoundingClientRect();
+    card.style.transform = `translate(${x - dragging.grabX - r.left}px, ${y - dragging.grabY - r.top}px) scale(1.04)`;
+  }
+  function autoScroll() {
+    if (!dragging || !st) return;
+    if (st.y < 80) window.scrollBy(0, -14);
+    else if (st.y > window.innerHeight - 120) window.scrollBy(0, 14);
+    moveDrag(); // also settles the cards after a reflow, when the finger rests
+    requestAnimationFrame(autoScroll);
+  }
+  function finishDrag(was, cancelled) {
+    const d = dragging;
+    dragging = null;
+    const card = was.card;
+    card.classList.remove('dragging');
+    grid.classList.remove('reordering');
+    card.style.transform = '';
+    for (const c of grid.querySelectorAll('.sc')) { c.style.transition = ''; c.style.transform = ''; }
+    swallowClick = true;
+    setTimeout(() => { swallowClick = false; }, 60);
+    const to = [...grid.querySelectorAll('.sc[data-id]')].indexOf(card);
+    if (!cancelled && d && to !== d.from) commit(moveChord(song, d.from, to), 'move');
+    else paintGrid();
   }
 
   // ---- sheets (bottom panels) ----

@@ -794,9 +794,14 @@ h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
 .fb-actions .btn { min-height: 50px; font-size: 16px; }
 .fb-actions .btn.primary { font-size: 18px; }
 @media (orientation: landscape) and (max-height: 520px) {
-  .fb-top { min-height: 0; padding-top: calc(4px + env(safe-area-inset-top)); padding-bottom: 4px; }
-  .fb-prev { display: none; }
-  .fb-name { font-size: 26px; min-height: 44px; }
-  .fb-bar-in { grid-template-columns: auto 1fr; align-items: center; }
-  .fb-bar { padding-top: 4px; padding-bottom: calc(4px + env(safe-area-inset-bottom)); }
+  /* the controls on the left, the neck on the right: the neck keeps the whole height */
+  .fb { display: grid; grid-template-columns: minmax(260px, 36%) 1fr; grid-template-rows: auto auto 1fr auto; }
+  .fb-scroll { grid-column: 2; grid-row: 1 / -1; }
+  .fb-top { grid-column: 1; grid-row: 1; min-height: 0; padding-top: calc(6px + env(safe-area-inset-top)); padding-bottom: 6px; border-right: 1px solid var(--line); }
+  .fb-help { grid-column: 1; grid-row: 2; border-right: 1px solid var(--line); }
+  .fb-bar { grid-column: 1; grid-row: 4; border-right: 1px solid var(--line); padding-top: 6px; padding-bottom: calc(6px + env(safe-area-inset-bottom)); }
+  .fb-actions { grid-template-columns: 1fr 1fr 1fr; }
+  .fb-actions .btn { padding: 0 6px; white-space: nowrap; }
+  .fb-actions .ico { display: none; }
+  .fb-name { font-size: 28px; }
 }
