@@ -70,10 +70,10 @@ const info = (...a) => console.log('INFO', ...a);
     await u.shot(`a-${key}-3-capo`);
 
     // ---- task 4: G first (menu route)
-    await job('4a', 'G to first via menu (Sposta ◀)', async () => {
-      const idx = (await u.names()).indexOf('G');
+    await job('4a', 'G (Bb under capo 3, round 19) to first via menu (Sposta ◀)', async () => {
+      const idx = (await u.names()).indexOf('Bb');
       for (let i = 0; i < idx; i++) { await u.tap('.sc-menu', idx - i); await sleep(300); await u.tap('#mn-left'); await sleep(250); }
-    }, async () => { const n = (await u.names()); return n[0] === 'G' ? true : n.join(); });
+    }, async () => { const n = (await u.names()); return n[0] === 'Bb' ? true : n.join(); });
     info(T, 'order:', (await u.names()).join());
 
     // ---- task 5: delete + undo
