@@ -6,7 +6,7 @@ import { getSong, saveSong } from '../storage.js';
 import { migrateSong } from '../model.js';
 import { renderDiagramSvg } from '../diagram.js';
 import { SOUND_LIST, DEFAULT_SOUND, isSound } from '../samples.js';
-import { addChord, moveChord, duplicateChord, removeChord, setSheetCapo, chordShape, chordLabel, chordMidi, strumPlan, presetChords, chordSuggestions } from '../sheet.js';
+import { addChord, moveChord, duplicateChord, removeChord, setSheetCapo, chordShape, chordLabel, chordMidi, strumPlan, presetChords, chordSuggestions, nearbyChords } from '../sheet.js';
 import { createSheetAudio } from './sheetaudio.js';
 import { openFretboard } from './fretboard.js';
 import { applyTheme } from './songview.js';
@@ -14,6 +14,8 @@ import { applyTheme } from './songview.js';
 const SV_HOLD_MS = 400;
 const SV_MOVE_PX = 10;
 const SV_UNDO_MAX = 40;
+const SV_SCROLL_ZONE = 110; // px from the edge where the page starts to scroll under a dragged card
+const SV_SCROLL_MAX = 600; // px/s at the very edge
 const SV_TOAST_MS = 5000;
 const SV_SUN = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>';
 const SV_MOON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg>';
@@ -117,7 +119,14 @@ export function showSheetScreen(root, songId) {
   const title = domEl('input', {
     type: 'text', class: 'sv-title', id: 'sheet-title', 'aria-label': 'Titolo della scheda', placeholder: 'Titolo della scheda', maxlength: '60', autocomplete: 'off', enterkeyhint: 'done',
     onchange: () => { song = { ...song, title: title.value.trim() || 'Nuova scheda' }; title.value = song.title; persist(); },
-    onkeydown: (e) => { if (e.key === 'Enter') title.blur(); },
+    onkeydown: (e) => {
+      if (e.key === 'Enter') title.blur();
+      else if (e.key === 'Escape') { title.value = song.title; title.blur(); }
+    },
+    // the whole name is selected at the first touch: the new one is typed at once (the caret would stay inside "Nuova scheda")
+    onfocus: () => { title.select(); setTimeout(() => { if (document.activeElement === title) title.select(); }, 0); },
+    onpointerup: (e) => { if (document.activeElement === title && title.selectionStart === title.selectionEnd && !title.dataset.sel) { title.dataset.sel = '1'; e.preventDefault(); title.select(); } },
+    onblur: () => { delete title.dataset.sel; },
   });
   title.value = song.title;
   const themeBtn = domEl('button', {
@@ -139,7 +148,7 @@ export function showSheetScreen(root, songId) {
       audio.setInstrument(soundSel.value);
       persist();
     },
-  }, SOUND_LIST.map((s) => domEl('option', { value: s.id }, s.label)));
+  }, SOUND_LIST.map((s) => domEl('option', { value: s.id }, s.short || s.label)));
   function stepCapo(d) {
     const next = Math.min(12, Math.max(0, song.sheet.capo + d));
     if (next !== song.sheet.capo) commit(setSheetCapo(song, next), 'capo');
@@ -291,10 +300,20 @@ export function showSheetScreen(root, songId) {
     const r = card.getBoundingClientRect();
     card.style.transform = `translate(${x - dragging.grabX - r.left}px, ${y - dragging.grabY - r.top}px) scale(1.04)`;
   }
-  function autoScroll() {
+  // The speed grows with how deep the finger is in the edge zone (0 at its inner border, SV_SCROLL_MAX px/s at the screen edge).
+  function autoScroll(now) {
     if (!dragging || !st) return;
-    if (st.y < 80) window.scrollBy(0, -14);
-    else if (st.y > window.innerHeight - 120) window.scrollBy(0, 14);
+    const t = typeof now === 'number' ? now : performance.now();
+    const dt = st.scrollAt ? Math.min(0.05, (t - st.scrollAt) / 1000) : 0.016;
+    st.scrollAt = t;
+    const top = SV_SCROLL_ZONE - st.y;
+    const bottom = st.y - (window.innerHeight - SV_SCROLL_ZONE);
+    const depth = Math.min(1, Math.max(top, bottom, 0) / SV_SCROLL_ZONE);
+    if (depth > 0) {
+      st.carry = (st.carry || 0) + SV_SCROLL_MAX * depth * depth * dt; // squared: a gentle start near the inner border
+      const px = Math.floor(st.carry);
+      if (px >= 1) { st.carry -= px; window.scrollBy(0, top > bottom ? -px : px); }
+    }
     moveDrag(); // also settles the cards after a reflow, when the finger rests
     requestAnimationFrame(autoScroll);
   }
@@ -375,7 +394,12 @@ export function showSheetScreen(root, songId) {
         domClear(results);
         if (!q.trim()) return;
         const list = presetChords(q);
-        if (!list.length) { results.append(domEl('p', { class: 'muted', id: 'ad-none' }, 'Non conosco questo accordo. Prova un altro nome o disegnalo sul manico.')); return; }
+        if (!list.length) {
+          const near = domEl('div', { class: 'ad-chips' });
+          for (const name of nearbyChords(q, 3)) near.append(domEl('button', { type: 'button', class: 'btn ad-chip', 'data-name': name, onclick: () => { input.value = name; update(); } }, name));
+          results.append(domEl('div', { class: 'ad-none', id: 'ad-none' }, domEl('p', { class: 'muted' }, 'Non conosco questo accordo. Prova uno di questi, scrivi un altro nome o disegnalo sul manico.'), near));
+          return;
+        }
         for (const p of list) {
           let held = false;
           let timer = null;

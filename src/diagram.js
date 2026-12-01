@@ -84,7 +84,9 @@ export function renderDiagramSvg(shape, { size = 64, label = '', theme = '', fin
       if (f === 'x' || f === 0 || !n) return;
       const inBarre = (shape.barres || []).some((b) => b.fret === f && i > b.from && i <= b.to && n === 1);
       if (inBarre) return;
-      parts.push(`<text x="${dgNum(sx(i))}" y="${dgNum(rowY(f) + 3.6)}" text-anchor="middle" font-size="10.5" font-weight="700" style="fill:${numFill}" font-family="system-ui,sans-serif">${dgEscape(n)}</text>`);
+      const bar = (shape.barres || []).find((b) => b.to > b.from && b.fret === f && i === b.from && n === 1);
+      const tx = bar ? (sx(bar.from) + sx(bar.to)) / 2 : sx(i); // a barre shows its number in the middle of the bar
+      parts.push(`<text x="${dgNum(tx)}" y="${dgNum(rowY(f) + 3.6)}" text-anchor="middle" font-size="10.5" font-weight="700" style="fill:${numFill}" font-family="system-ui,sans-serif">${dgEscape(n)}</text>`);
     });
   }
   parts.push('</svg>');

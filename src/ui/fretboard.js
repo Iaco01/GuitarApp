@@ -2,14 +2,15 @@
 // freed); drag sideways along a fret = barre; the circle/cross row above the nut = open/muted string. Every change is saved at once
 // (onChange), sounds the string, and updates the name; Undo instead of confirmations.
 
-import { domEl } from './dom.js';
+import { domEl, domClear } from './dom.js';
 import { renderDiagramSvg } from '../diagram.js';
 import { getDevice, saveDevice } from '../storage.js';
 import { emptyChord, toggleDot, toggleOpen, setBarre, setChordName, chordShape, chordLabel, chordNotes, strumPlan, addChord, updateChord, removeChord, setSheetCapo, SHEET_MAX_FRET } from '../sheet.js';
 
 const FB_MOVE_PX = 10;
 const FB_STRING_NAMES = ['Mi basso', 'La', 'Re', 'Sol', 'Si', 'Mi cantino'];
-const FB_STRING_LETTERS = ['E', 'A', 'D', 'G', 'B', 'e'];
+const FB_STRING_LETTERS = ['Mi', 'La', 'Re', 'Sol', 'Si', 'Mi']; // same notation as the labels above (the UI is Italian)
+const FB_NOTICE_MS = 4000;
 const FB_INLAYS = [3, 5, 7, 9, 12, 15];
 const FB_HELP = 'Tocca un tasto per il dito · trascina lungo un tasto per il barré · ○/× sopra: corda vuota o muta';
 const FB_UNDO_MAX = 60;
@@ -87,7 +88,8 @@ export function openFretboard({ song, index = null, startChord = null, audio, on
   const nameBtn = domEl('button', { type: 'button', class: 'fb-name', id: 'fb-name', onclick: () => startNameEdit() });
   const soundsEl = domEl('span', { class: 'fb-sounds', id: 'fb-sounds' });
   const autoBtn = domEl('button', { type: 'button', class: 'btn small fb-auto', id: 'fb-auto', onclick: () => { change(setChordName(chord, '')); } }, 'Usa il nome automatico');
-  const nameBox = domEl('div', { class: 'fb-namebox' }, nameBtn, soundsEl, autoBtn);
+  // fixed height, always there even when empty: the neck below must not move while a chord is drawn
+  const nameBox = domEl('div', { class: 'fb-namebox' }, nameBtn, domEl('div', { class: 'fb-line2' }, soundsEl, autoBtn));
   const top = domEl('div', { class: 'fb-top' }, prev, nameBox);
 
   let helpEl = null;
@@ -125,6 +127,7 @@ export function openFretboard({ song, index = null, startChord = null, audio, on
   const press = domEl('span', { class: 'fb-press', hidden: true });
   const ghost = domEl('span', { class: 'fb-barre ghost', hidden: true });
   board.append(dotsEl, press, ghost);
+  const notice = domEl('div', { class: 'fb-notice', id: 'fb-notice', role: 'status', hidden: true });
   const scroller = domEl('div', { class: 'fb-scroll', id: 'fb-scroll' }, domEl('div', { class: 'fb-inner' }, head, board));
 
   const capoMinus = domEl('button', { type: 'button', class: 'btn icon', id: 'fb-capo-minus', 'aria-label': 'Capo più basso', onclick: () => stepCapo(-1) }, '−');
@@ -139,7 +142,7 @@ export function openFretboard({ song, index = null, startChord = null, audio, on
     domEl('div', { class: 'fb-capo' }, capoMinus, capoLabel, capoPlus),
     domEl('div', { class: 'fb-actions' }, undoBtn, listenBtn, doneBtn)));
 
-  const root = domEl('div', { class: 'fb', id: 'fb', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Disegna un accordo sul manico' }, top, helpEl, scroller, bar);
+  const root = domEl('div', { class: 'fb', id: 'fb', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Disegna un accordo sul manico' }, top, helpEl, scroller, notice, bar);
 
   // ---- painting ----
   let shown = null; // the chord of the last paint, to make the changed dots pop
@@ -149,7 +152,7 @@ export function openFretboard({ song, index = null, startChord = null, audio, on
     prev.innerHTML = renderDiagramSvg(chordShape(chord), { size: 64, fingers: true });
     if (!editingName) {
       nameBtn.textContent = blank ? 'Tocca il manico' : lab.name;
-      nameBtn.classList.toggle('empty', blank || lab.name === '?');
+      nameBtn.classList.toggle('unnamed', blank || lab.name === '?');
       nameBtn.setAttribute('aria-label', blank ? 'Nessun accordo ancora' : `Nome: ${lab.name}. Tocca per scriverlo a mano`);
     }
     soundsEl.textContent = !blank && lab.sounds ? 'suona ' + lab.sounds : !blank && lab.name === '?' ? 'Nome non riconosciuto: tocca per scriverlo' : '';
@@ -221,10 +224,21 @@ export function openFretboard({ song, index = null, startChord = null, audio, on
     change(next);
     if (next.frets[s] !== 'x') sing(s, next.frets[s]);
   }
+  let noticeTimer = null;
+  function hideNotice() { clearTimeout(noticeTimer); notice.hidden = true; }
+  function showNotice(text) {
+    domClear(notice);
+    notice.append(domEl('span', null, text), domEl('button', { type: 'button', class: 'btn small', id: 'fb-notice-undo', onclick: () => { hideNotice(); undo(); } }, 'Annulla'));
+    notice.hidden = false;
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(hideNotice, FB_NOTICE_MS);
+  }
   function applyBarre(fret, a, b) {
+    const had = !!chord.barre;
     const next = setBarre(chord, fret, a, b);
     if (next.barre) {
       change(next);
+      if (had) showNotice('Barré spostato');
       const notes = chordNotes(next, capo(), tuning()).filter((n) => n.string >= next.barre.from && n.string <= next.barre.to);
       audio.play(strumPlan(notes), { cut: false, tag: 'barre' });
     }
@@ -284,6 +298,7 @@ export function openFretboard({ song, index = null, startChord = null, audio, on
   const onPop = () => { finish({ fromPop: true }); };
   function detach() {
     closed = true;
+    clearTimeout(noticeTimer);
     document.removeEventListener('keydown', onKey);
     window.removeEventListener('popstate', onPop);
     root.remove();

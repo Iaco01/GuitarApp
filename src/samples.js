@@ -84,10 +84,10 @@ export function dynamicsOf(vel) {
 // The sounds of the app, in the order of the buttons. The ids are the ones of guitarsynth.js (the synth is the fallback when the samples
 // cannot be loaded), plus "steel", which falls back to the classical string.
 export const SOUND_LIST = [
-  { id: 'classic', label: 'Classica' },
-  { id: 'steel', label: 'Acustica' },
-  { id: 'clean', label: 'Elettrica pulita' },
-  { id: 'crunch', label: 'Elettrica crunch' },
+  { id: 'classic', label: 'Classica', short: 'Classica' },
+  { id: 'steel', label: 'Acustica', short: 'Acustica' },
+  { id: 'clean', label: 'Elettrica pulita', short: 'Elettrica' },
+  { id: 'crunch', label: 'Elettrica crunch', short: 'Crunch' },
 ];
 export const DEFAULT_SOUND = 'clean';
 export const isSound = (id) => SOUND_LIST.some((s) => s.id === id);
