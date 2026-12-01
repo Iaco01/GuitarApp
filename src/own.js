@@ -62,6 +62,17 @@ export function cellsPerBar(meter, sub = 8) {
 export const ownBeatsPerBar = (meter) => (meter === '3/4' ? 3 : meter === '6/8' ? 2 : 4);
 export const ownTimeSignature = (meter) => (meter === '3/4' ? [3, 4] : meter === '6/8' ? [6, 8] : [4, 4]);
 export const ownDefaultRhythmId = (meter) => RHYTHM_PRESETS[meter][0].id;
+// What a tap does to a cell: down, up, pause, damped, down...
+export const ownNextCell = (v) => (v === 'D' ? 'U' : v === 'U' ? '-' : v === '-' ? 'x' : 'D');
+// How a cell is counted under the grid: "1 e 2 e 3 e 4 e" for eighths, "1 e & a" for sixteenths, "1 2 3 4 5 6" in 6/8.
+export function cellLabel(meter, sub, i) {
+  if (sub === 16) {
+    if (meter === '6/8') return i % 2 === 0 ? String(i / 2 + 1) : 'e';
+    return i % 4 === 0 ? String(i / 4 + 1) : ['', 'e', '&', 'a'][i % 4];
+  }
+  if (meter === '6/8') return String(i + 1);
+  return i % 2 === 0 ? String(i / 2 + 1) : 'e';
+}
 export const cellGlyph = (v) => (v === 'D' ? '↓' : v === 'U' ? '↑' : v === 'x' ? '×' : '·');
 const OWN_VALID_CELL = (v) => v === 'D' || v === 'U' || v === '-' || v === 'x';
 
@@ -221,6 +232,12 @@ export function setBarCells(song, s, b, cells) {
     const { rhythmId, ...rest } = bar;
     return { ...rest, cells: own };
   });
+}
+
+// A bar plays the preset or saved rhythm with this id.
+export function setBarRhythm(song, s, b, rhythmId) {
+  if (!ownHasBar(song, s, b) || !ownRhythmById(song, rhythmId)) return song;
+  return ownMapBar(song, s, b, (bar) => { const { cells, ...rest } = bar; return { ...rest, rhythmId }; });
 }
 
 // Uses a rhythm (an id of a preset or saved rhythm, or an array of cells) in every bar of the section.

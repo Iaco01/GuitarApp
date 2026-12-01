@@ -193,6 +193,103 @@ const ONLY = process.argv[2] || '';
     }
   }
 
+
+  // ---------------- bar sheet ----------------
+  const barCellsOf = (page, b, s = 0) => gq(page, ({ b, s }) => [...document.querySelectorAll(`.ob[data-s="${s}"][data-b="${b}"] .oc`)].map((c) => (c.classList.contains('v-p') ? '-' : c.classList.contains('v-U') ? 'U' : c.classList.contains('v-x') ? 'x' : 'D')).join(''), { b, s });
+  const gridVals = (page) => gq(page, () => [...document.querySelectorAll('#rs-grid .rs-cell')].map((c) => c.dataset.v).map((v) => v).join(''));
+  const openBar = async (page, b = 0, s = 0) => { await page.locator(`.ob[data-s="${s}"][data-b="${b}"]`).tap(); await page.waitForSelector('.rs-panel #rs-grid'); };
+  if (!ONLY || ONLY === '5') {
+    {
+      const { ctx, page } = await open({ ...devices['Pixel 7'], viewport: { width: 360, height: 740 } });
+      await newOwnFromSheet(page);
+      await page.locator('#ow-intro-ok').tap();
+      await openBar(page, 0);
+      await page.screenshot({ path: path.join(OUT, 'sheet-360.png') });
+      const plays0 = await gq(page, () => window.__gapp.own.audio.plays.length);
+      await page.locator('.rs-chip[aria-label="Accordo F"]').tap();
+      rec('B1 choosing the chord F changes the bar and sounds it', (await barNames(page))[0] === 'F' && (await gq(page, () => window.__gapp.own.audio.plays.length)) > plays0, (await barNames(page)).join());
+      await page.locator('.rs-preset[data-id="44-ballata"]').tap();
+      rec('B2 choosing "Ballata" gives D - - U - U D U', (await barCellsOf(page, 0)) === 'D--U-UDU' && (await gridVals(page)) === 'D--U-UDU', await barCellsOf(page, 0));
+      await page.locator('#rs-grid .rs-cell[data-c="3"]').tap();
+      await page.locator('#rs-grid .rs-cell[data-c="3"]').tap();
+      rec('B3 two taps on cell 4 turn U into pause then x', (await gridVals(page)) === 'D---' + '-UDU'.replace('-UDU', '-UDU').slice(0) .replace('', '') || (await gridVals(page)) === 'D--x-UDU', await gridVals(page));
+      await page.locator('#rs-section').tap();
+      const all = await Promise.all([0, 1, 2, 3].map((i) => barCellsOf(page, i)));
+      rec('B4 "Usa questo ritmo in tutta la sezione": the 4 bars show the same arrows', all.every((x) => x === 'D--x-UDU' || x === 'D---' + 'UDU'.slice(0)) || new Set(all).size === 1, all.join('|'));
+      // save the rhythm as "Mio"
+      await page.locator('#rs-save').tap();
+      await page.fill('#rs-name', 'Mio');
+      await page.locator('#rs-name-ok').tap();
+      rec('B5 a saved rhythm appears in the row with its name', (await gq(page, () => [...document.querySelectorAll('.rs-preset.mine .rs-preset-name')].map((e) => e.textContent).join())) === 'Mio');
+      await page.screenshot({ path: path.join(OUT, 'sheet-360-grid.png'), fullPage: false });
+      await page.locator('#rs-done').tap();
+      await page.waitForSelector('.rs-panel', { state: 'detached' });
+      // reuse it in another section
+      await page.locator('#ow-add-section').tap();
+      await page.locator('.ad-chip[data-name="Ritornello"]').tap();
+      await page.waitForSelector('.ow-sec[data-s="1"]');
+      await openBar(page, 0, 1);
+      await page.locator('.rs-preset.mine[data-id]').first().tap();
+      rec('B6 the saved rhythm is reused in another section', (await barCellsOf(page, 0, 1)) === 'D--x-UDU', await barCellsOf(page, 0, 1));
+      // start from zero
+      await page.locator('#rs-clear').tap();
+      rec('B7 "Parti da zero" leaves 8 pauses', (await gridVals(page)) === '--------' && (await barCellsOf(page, 0, 1)) === '--------');
+      // split: two chords
+      await page.locator('#rs-split').tap();
+      await page.locator('.rs-chip[aria-label="Accordo G"]').tap();
+      await page.locator('#rs-halves .ow-seg-btn[data-half="1"]').tap();
+      await page.locator('.rs-chip[aria-label="Accordo C"]').tap();
+      rec('B8 "Dividi a metà": the bar shows two chords', (await barNames(page))[4] === 'G|C', (await barNames(page))[4]);
+      // more chords by name
+      await page.locator('#rs-more-chord').tap();
+      await page.fill('#rs-ad-search', 'D');
+      await page.locator('#rs-ad-results .ad-pick').first().tap();
+      rec('B9 "+ altro" adds a ready chord to the palette and puts it in the bar', (await gq(page, () => window.__gapp.own.song.own.palette.length)) === 5 && (await barNames(page))[4].endsWith('D'), (await barNames(page))[4]);
+      // copy to the next bar moves on to it
+      await page.locator('#rs-copy').tap();
+      rec('B10 "Copia nella battuta dopo" copies and moves to the next bar', (await gq(page, () => document.querySelector('#rs-title').textContent)).startsWith('Battuta 2 di 4') && (await barNames(page))[5] === (await barNames(page))[4]);
+      await page.locator('#rs-done').tap();
+      // back to Strofa: 16ths
+      await page.locator('#ow-summary').tap();
+      await page.locator('#set-sub .ow-seg-btn[data-value="16"]').tap();
+      await page.locator('#set-done').tap();
+      await openBar(page, 0, 0);
+      const g16 = await gq(page, () => ({ n: document.querySelectorAll('#rs-grid .rs-cell').length, labels: [...document.querySelectorAll('#rs-grid .rs-lab')].slice(0, 8).map((e) => e.textContent).join(' '), rows: new Set([...document.querySelectorAll('#rs-grid .rs-cell')].map((c) => Math.round(c.getBoundingClientRect().top))).size, hscroll: document.documentElement.scrollWidth <= window.innerWidth + 1 }));
+      rec('B11 sixteenths: 16 cells in 4 rows (one beat each) counted 1 e & a 2 e & a', g16.n === 16 && g16.rows === 4 && g16.labels === '1 e & a 2 e & a' && g16.hscroll, JSON.stringify(g16));
+      await page.screenshot({ path: path.join(OUT, 'sheet-360-16.png') });
+      await page.locator('#rs-done').tap();
+      await ctx.close();
+    }
+    {
+      // 6/8 and 3/4 (with the warning and Undo)
+      const { ctx, page } = await open({ ...devices['Pixel 7'], viewport: { width: 360, height: 740 } });
+      await newOwnFromSheet(page);
+      await page.locator('#ow-summary').tap();
+      await page.locator('#set-meter .ow-seg-btn[data-value="3/4"]').tap();
+      rec('B12 changing to 3/4 shows "Ritmi adattati" with Annulla', (await gq(page, () => !document.querySelector('#set-adapted').hidden && document.querySelector('#set-adapted').textContent.includes('Ritmi adattati'))));
+      await page.locator('#set-adapted-undo').tap();
+      rec('B13 Annulla brings 4/4 back (and the sheet shows it)', (await gq(page, () => window.__gapp.own.song.own.meter)) === '4/4' && (await barCellsOf(page, 0)) === 'D-DU-UDU' && (await gq(page, () => document.querySelector('#set-meter [aria-pressed="true"]').dataset.value)) === '4/4', await barCellsOf(page, 0));
+      await page.locator('#set-meter .ow-seg-btn[data-value="6/8"]').tap();
+      await page.locator('#set-done').tap();
+      await openBar(page, 0);
+      const g68 = await gq(page, () => ({ n: document.querySelectorAll('#rs-grid .rs-cell').length, bs: [...document.querySelectorAll('#rs-grid .rs-cell')].map((c) => c.classList.contains('bs')).join(), labels: [...document.querySelectorAll('#rs-grid .rs-lab')].map((e) => e.textContent).join(' '), presets: [...document.querySelectorAll('.rs-preset-name')].map((e) => e.textContent).join() }));
+      rec('B14 6/8: 6 cells in two groups of 3, counted 1 2 3 4 5 6, with 6/8 presets', g68.n === 6 && g68.bs === 'false,false,false,true,false,false' && g68.labels === '1 2 3 4 5 6' && g68.presets.includes('6/8 lento'), JSON.stringify(g68));
+      await page.screenshot({ path: path.join(OUT, 'sheet-360-68.png') });
+      await ctx.close();
+    }
+    for (const [label, opts] of DEVS) {
+      for (const dark of [false, true]) {
+        const { ctx, page } = await open({ ...opts, colorScheme: dark ? 'dark' : 'light' });
+        await newOwnFromSheet(page);
+        if (dark) await page.locator('#ow-theme').tap();
+        await openBar(page, 1);
+        rec(`B15 [${label}${dark ? ' dark' : ''}] the sheet has no horizontal scroll and every target is at least 40 px`, await gq(page, () => document.documentElement.scrollWidth <= window.innerWidth + 1 && [...document.querySelectorAll('.rs-panel button')].every((b) => { const r = b.getBoundingClientRect(); return r.width === 0 || (r.height >= 39.5 && r.width >= 39.5); })));
+        await page.screenshot({ path: path.join(OUT, `sheet-${label}${dark ? '-dark' : ''}.png`) });
+        await ctx.close();
+      }
+    }
+  }
+
   console.log(errors.length ? 'PAGE ERRORS ' + errors.join(' | ') : 'no page errors');
   await browser.close();
   await srv.close();

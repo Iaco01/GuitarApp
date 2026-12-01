@@ -107,7 +107,7 @@ export function showOwnScreen(root, songIn, { onBack = () => { window.location.h
   // next: the new song; kind groups quick repeated changes (a BPM held down is one step of Undo)
   function commit(next, kind = 'edit') {
     const last = history[history.length - 1];
-    if (!((kind === 'bpm' || kind === 'capo') && last && last.kind === kind && Date.now() - last.at < 1500)) {
+    if (!((kind === 'bpm' || kind === 'capo' || kind === 'cells') && last && last.kind === kind && Date.now() - last.at < 1500)) {
       history.push({ song, kind, at: Date.now() });
       if (history.length > OW_UNDO_MAX) history.shift();
     } else last.at = Date.now();
@@ -353,22 +353,30 @@ export function showOwnScreen(root, songIn, { onBack = () => { window.location.h
 
   // ---- sheets ----
   function openSettings() {
+    let fillFn = null;
     ownPanel('Impostazioni del brano', (card, close) => {
-      const bpm = ownStepper({ id: 'set-bpm', value: song.own.bpm, min: OWN_BPM_MIN, max: OWN_BPM_MAX, label: 'Velocità', format: (v) => v + ' BPM', onChange: (v) => commit(setOwnSetting(song, 'bpm', v), 'bpm') });
-      const capo = ownStepper({ id: 'set-capo', value: song.own.capo, min: 0, max: 12, label: 'Capotasto', format: (v) => (v ? v + '° tasto' : 'Senza capo'), onChange: (v) => commit(setOwnSetting(song, 'capo', v), 'capo') });
-      const sound = domEl('select', { id: 'set-sound', class: 'sv-sound ow-sound', 'aria-label': 'Suono', onchange: () => { commit(setOwnSetting(song, 'sound', sound.value), 'sound'); audio.setInstrument(sound.value); player.setSynthInstrument(sound.value); } }, SOUND_LIST.map((x) => domEl('option', { value: x.id }, x.label)));
-      sound.value = instrument();
-      card.append(
-        domEl('h2', { class: 'dlg-title' }, 'Impostazioni'),
-        domEl('div', { class: 'ow-set' }, domEl('span', { class: 'ow-set-lbl' }, 'Velocità del brano'), bpm.el),
-        domEl('div', { class: 'ow-set' }, domEl('span', { class: 'ow-set-lbl' }, 'Tempo'),
-          ownSegment({ id: 'set-meter', label: 'Tempo', options: OWN_METERS.map((m) => ({ value: m, label: m })), value: song.own.meter, onPick: (m) => { const r = setMeter(song, m); commit(r.song, 'meter'); if (r.adapted) showToast('Ritmi adattati'); } })),
-        domEl('div', { class: 'ow-set' }, domEl('span', { class: 'ow-set-lbl' }, 'Caselle del ritmo'),
-          ownSegment({ id: 'set-sub', label: 'Caselle del ritmo', options: [{ value: 8, label: 'Ottavi' }, { value: 16, label: 'Sedicesimi' }], value: song.own.sub, onPick: (v) => commit(setSub(song, v), 'sub') })),
-        domEl('div', { class: 'ow-set' }, domEl('span', { class: 'ow-set-lbl' }, 'Capotasto'), capo.el),
-        domEl('div', { class: 'ow-set' }, domEl('span', { class: 'ow-set-lbl' }, 'Suono'), sound),
-        domEl('button', { type: 'button', class: 'btn primary big', id: 'set-done', onclick: close }, 'Fatto'));
-    });
+      function fill() {
+        domClear(card);
+        const bpm = ownStepper({ id: 'set-bpm', value: song.own.bpm, min: OWN_BPM_MIN, max: OWN_BPM_MAX, label: 'Velocità', format: (v) => v + ' BPM', onChange: (v) => commit(setOwnSetting(song, 'bpm', v), 'bpm') });
+        const capo = ownStepper({ id: 'set-capo', value: song.own.capo, min: 0, max: 12, label: 'Capotasto', format: (v) => (v ? v + '° tasto' : 'Senza capo'), onChange: (v) => commit(setOwnSetting(song, 'capo', v), 'capo') });
+        const sound = domEl('select', { id: 'set-sound', class: 'sv-sound ow-sound', 'aria-label': 'Suono', onchange: () => { commit(setOwnSetting(song, 'sound', sound.value), 'sound'); audio.setInstrument(sound.value); player.setSynthInstrument(sound.value); } }, SOUND_LIST.map((x) => domEl('option', { value: x.id }, x.label)));
+        sound.value = instrument();
+        const adapted = domEl('p', { class: 'ow-adapted', id: 'set-adapted', hidden: true }, domEl('span', null, 'Ritmi adattati al nuovo tempo.'), domEl('button', { type: 'button', class: 'btn small', id: 'set-adapted-undo', onclick: () => { undo(); } }, 'Annulla'));
+        card.append(
+          domEl('h2', { class: 'dlg-title' }, 'Impostazioni'),
+          domEl('div', { class: 'ow-set' }, domEl('span', { class: 'ow-set-lbl' }, 'Velocità del brano'), bpm.el),
+          domEl('div', { class: 'ow-set' }, domEl('span', { class: 'ow-set-lbl' }, 'Tempo'),
+            ownSegment({ id: 'set-meter', label: 'Tempo', options: OWN_METERS.map((m) => ({ value: m, label: m })), value: song.own.meter, onPick: (m) => { const r = setMeter(song, m); commit(r.song, 'meter'); adapted.hidden = !r.adapted; } }), adapted),
+          domEl('div', { class: 'ow-set' }, domEl('span', { class: 'ow-set-lbl' }, 'Caselle del ritmo'),
+            ownSegment({ id: 'set-sub', label: 'Caselle del ritmo', options: [{ value: 8, label: 'Ottavi' }, { value: 16, label: 'Sedicesimi' }], value: song.own.sub, onPick: (v) => commit(setSub(song, v), 'sub') })),
+          domEl('div', { class: 'ow-set' }, domEl('span', { class: 'ow-set-lbl' }, 'Capotasto'), capo.el),
+          domEl('div', { class: 'ow-set' }, domEl('span', { class: 'ow-set-lbl' }, 'Suono'), sound),
+          domEl('button', { type: 'button', class: 'btn primary big', id: 'set-done', onclick: close }, 'Fatto'));
+      }
+      fillFn = fill;
+      fill();
+      changeListeners.add(fill);
+    }, { onClose: () => { changeListeners.delete(fillFn); } });
   }
 
   function openMore() {
