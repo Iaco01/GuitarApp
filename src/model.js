@@ -42,6 +42,50 @@ export function createSong(partial = {}) {
   };
 }
 
+// ---- chord sheets (kind 'sheet', round 17): { capo, tuning, sound?, chords: [{ id, name, nameAuto, frets, fingers, barre }] } ----
+
+export const SHEET_TUNING = [40, 45, 50, 55, 59, 64]; // E2 A2 D3 G3 B3 E4
+
+// Errors (Italian) of the `sheet` field of a song of kind 'sheet'.
+export function validateSheetData(sh) {
+  if (sh === null || typeof sh !== 'object' || Array.isArray(sh)) return ['scheda accordi non valida'];
+  const errors = [];
+  if (!(Number.isInteger(sh.capo) && sh.capo >= 0 && sh.capo <= 12)) errors.push('capo della scheda non valido (intero tra 0 e 12)');
+  if (!Array.isArray(sh.chords)) errors.push('gli accordi della scheda devono essere un elenco');
+  else {
+    sh.chords.forEach((c, i) => {
+      const ok = c && typeof c === 'object' && Array.isArray(c.frets) && c.frets.length === 6 && c.frets.every((f) => f === 'x' || (Number.isInteger(f) && f >= 0 && f <= 24));
+      if (!ok) errors.push(`accordo ${i + 1} della scheda non valido`);
+    });
+  }
+  return errors;
+}
+
+// Repairs a half written sheet so that it always loads (pure).
+export function normalizeSheetData(sh) {
+  const src = sh && typeof sh === 'object' && !Array.isArray(sh) ? sh : {};
+  const capo = Number.isInteger(src.capo) ? Math.min(12, Math.max(0, src.capo)) : 0;
+  const seen = new Set();
+  const chords = (Array.isArray(src.chords) ? src.chords : []).filter((c) => c && typeof c === 'object').map((c) => {
+    const frets = Array.from({ length: 6 }, (_, i) => {
+      const f = Array.isArray(c.frets) ? c.frets[i] : 0;
+      return f === 'x' ? 'x' : Number.isInteger(f) && f >= 0 && f <= 24 ? f : 0;
+    });
+    const fingers = Array.from({ length: 6 }, (_, i) => {
+      const f = Array.isArray(c.fingers) ? c.fingers[i] : null;
+      return Number.isInteger(f) && f >= 1 && f <= 4 && frets[i] !== 'x' && frets[i] > 0 ? f : null;
+    });
+    const b = c.barre;
+    const barre = b && Number.isInteger(b.fret) && b.fret >= 1 && Number.isInteger(b.from) && Number.isInteger(b.to) && b.from >= 0 && b.to <= 5 && b.from < b.to ? { fret: b.fret, from: b.from, to: b.to } : null;
+    let id = typeof c.id === 'string' && c.id && !seen.has(c.id) ? c.id : modelUuid();
+    seen.add(id);
+    return { id, name: typeof c.name === 'string' ? c.name : '', nameAuto: c.nameAuto !== false, frets, fingers, barre };
+  });
+  const out = { ...src, capo, tuning: Array.isArray(src.tuning) && src.tuning.length === 6 && src.tuning.every(Number.isFinite) ? src.tuning.slice() : SHEET_TUNING.slice(), chords };
+  if (typeof out.sound !== 'string') delete out.sound;
+  return out;
+}
+
 const BPM_LIMITS = [20, 400];
 const TS_DENOMINATORS = [2, 4, 8, 16];
 const validBpm = (v) => typeof v === 'number' && Number.isFinite(v) && v >= BPM_LIMITS[0] && v <= BPM_LIMITS[1];
@@ -62,6 +106,7 @@ export function validateSong(obj) {
   if (obj.capo !== undefined && !(Number.isInteger(obj.capo) && obj.capo >= 0 && obj.capo <= 12)) errors.push('capo non valido (intero tra 0 e 12)');
   if (obj.audio !== null && obj.audio !== undefined && !isObj(obj.audio)) errors.push('audio non valido');
   if (obj.kind === 'tab' && !(isObj(obj.tab) && Array.isArray(obj.tab.parts))) errors.push('tab non valida (mancano le parti)');
+  if (obj.kind === 'sheet') errors.push(...validateSheetData(obj.sheet));
   if (!Array.isArray(obj.chords)) errors.push('chords deve essere un array');
   if (!Array.isArray(obj.strumming)) errors.push('strumming deve essere un array');
   if (!Array.isArray(obj.sections)) {
@@ -100,7 +145,8 @@ export function migrateSong(obj) {
   merged.importInfo = { ...base.importInfo, ...(obj && obj.importInfo ? obj.importInfo : {}) };
   const oldVersion = obj && Number.isInteger(obj.schemaVersion) ? obj.schemaVersion : 1;
   merged.schemaVersion = SONG_SCHEMA_VERSION;
-  if (merged.kind !== 'tab') merged.kind = 'chords';
+  if (merged.kind === 'sheet') merged.sheet = normalizeSheetData(merged.sheet);
+  else if (merged.kind !== 'tab') merged.kind = 'chords';
   merged.audio = normalizeAudio(merged.audio);
   if (Array.isArray(merged.sections)) {
     merged.sections = merged.sections.map((sec) => ({

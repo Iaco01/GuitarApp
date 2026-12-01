@@ -1,0 +1,277 @@
+// Chord sheets (round 17, pure, runs in Node): a sheet is a song of kind 'sheet' holding chords drawn on a fretboard.
+//
+// SheetChord = { id, name, nameAuto, frets: [6 x 'x' | 0..15] from the low E string (0 = open, relative to the capo),
+// fingers: [6 x null | 1..4], barre: null | { fret, from, to } }. Every operation returns a new object.
+
+import { createSong, SHEET_TUNING } from './model.js';
+import { identifyChord } from './chordrec.js';
+import { getChordShapes, defaultFingers } from './chords-db.js';
+import { parseChord } from './chord.js';
+import { transposeChord } from './transpose.js';
+
+export const SHEET_MAX_FRET = 15;
+export const SHEET_STRINGS = 6;
+export const SHEET_STAGGER_SEC = 0.012;
+
+let sheetIdCounter = 0;
+export function sheetId() {
+  if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') return globalThis.crypto.randomUUID();
+  sheetIdCounter++;
+  return 'ch-' + Date.now().toString(36) + '-' + sheetIdCounter + '-' + Math.random().toString(36).slice(2, 8);
+}
+
+export function createSheet({ title = 'Nuova scheda', capo = 0 } = {}) {
+  return createSong({
+    kind: 'sheet',
+    title,
+    sheet: { capo, tuning: SHEET_TUNING.slice(), chords: [] },
+  });
+}
+
+const sameDeep = (v) => JSON.parse(JSON.stringify(v));
+
+// The recogniser name of the notes without the capo, '' when it names nothing.
+function autoName(c) {
+  const midi = chordMidi(c, 0);
+  const r = midi.length >= 2 ? identifyChord(midi) : null;
+  return r ? r.name : '';
+}
+
+// Makes the barre consistent with the frets (a note that breaks it drops it) and refreshes the stored auto name.
+function finish(c) {
+  const out = { ...c, frets: c.frets.slice(), fingers: c.fingers.slice(), barre: c.barre ? { ...c.barre } : null };
+  if (out.barre) {
+    const b = out.barre;
+    let ok = b.from < b.to && b.fret >= 1;
+    const at = [];
+    for (let i = b.from; ok && i <= b.to; i++) {
+      const f = out.frets[i];
+      if (f === 'x' || f < b.fret) ok = false;
+      else if (f === b.fret) at.push(i);
+    }
+    if (ok && at.length >= 2) {
+      b.from = at[0];
+      b.to = at[at.length - 1];
+      for (const i of at) out.fingers[i] = 1;
+    } else out.barre = null;
+  }
+  if (out.nameAuto) out.name = autoName(out);
+  return out;
+}
+
+export function emptyChord() {
+  return finish({ id: sheetId(), name: '', nameAuto: true, frets: [0, 0, 0, 0, 0, 0], fingers: [null, null, null, null, null, null], barre: null });
+}
+
+// A chord from plain frets: fingers from the table (or the given ones) and the barre if given.
+export function chordFromFrets(frets, { fingers = null, barre = null, name = null } = {}) {
+  const f = frets.slice(0, 6);
+  while (f.length < 6) f.push(0);
+  const fg = fingers ? fingers.slice(0, 6) : (defaultFingers({ frets: f, barres: barre ? [barre] : [] }) || f.map(() => null));
+  while (fg.length < 6) fg.push(null);
+  const c = { id: sheetId(), name: name || '', nameAuto: true, frets: f, fingers: fg.map((x, i) => (f[i] === 'x' || f[i] === 0 ? null : x)), barre: barre ? { ...barre } : null };
+  const made = finish(c);
+  if (name && made.name !== name) return { ...made, name, nameAuto: false };
+  return made;
+}
+
+const inBarre = (c, s) => !!c.barre && s >= c.barre.from && s <= c.barre.to;
+
+// Removes the barre; its strings go back to open (the higher notes on them stay).
+export function clearBarre(chord) {
+  const c = finish(chord);
+  const b = c.barre;
+  if (!b) return c;
+  for (let i = b.from; i <= b.to; i++) {
+    if (c.frets[i] === b.fret) { c.frets[i] = 0; c.fingers[i] = null; }
+  }
+  c.barre = null;
+  return finish(c);
+}
+
+// Tap on a cell. Empty cell: a finger (replacing the one of that string). On a finger: the number goes 1-2-3-4, then it is freed.
+export function toggleDot(chord, string, fret) {
+  let c = finish(chord);
+  if (!(string >= 0 && string < SHEET_STRINGS) || !(fret >= 1 && fret <= SHEET_MAX_FRET)) return c;
+  if (c.barre && inBarre(c, string)) {
+    if (fret === c.barre.fret) return clearBarre(c); // tapping the barre takes it away
+    if (fret < c.barre.fret) c = clearBarre(c);
+  }
+  if (c.frets[string] === fret) {
+    const n = c.fingers[string];
+    if (n && n < 4) c.fingers[string] = n + 1;
+    else if (c.barre && inBarre(c, string)) { c.frets[string] = c.barre.fret; c.fingers[string] = 1; } // back under the barre
+    else { c.frets[string] = 0; c.fingers[string] = null; }
+    return finish(c);
+  }
+  c.frets[string] = fret;
+  c.fingers[string] = null;
+  const proposal = defaultFingers({ frets: c.frets, barres: c.barre ? [c.barre] : [] });
+  c.fingers[string] = proposal && proposal[string] ? proposal[string] : 4;
+  return finish(c);
+}
+
+// Tap on the ○/× above the nut: open <-> muted (a finger on the string is taken off and the string is muted).
+export function toggleOpen(chord, string) {
+  const c = finish(chord);
+  if (!(string >= 0 && string < SHEET_STRINGS)) return c;
+  c.frets[string] = c.frets[string] === 'x' ? 0 : 'x';
+  c.fingers[string] = null;
+  return finish(c);
+}
+
+// A barre on `fret` over the strings from..to (either order, at least two) with finger 1. Higher notes already there stay.
+export function setBarre(chord, fret, from, to) {
+  let c = clearBarre(chord);
+  const a = Math.max(0, Math.min(from, to));
+  const b = Math.min(SHEET_STRINGS - 1, Math.max(from, to));
+  if (b - a < 1 || !(fret >= 1 && fret <= SHEET_MAX_FRET)) return c;
+  for (let i = a; i <= b; i++) {
+    if (c.frets[i] === 'x' || c.frets[i] <= fret) { c.frets[i] = fret; c.fingers[i] = 1; }
+  }
+  c.barre = { fret, from: a, to: b };
+  c = finish(c);
+  // the other fingers follow the new shape
+  const proposal = defaultFingers({ frets: c.frets, barres: c.barre ? [c.barre] : [] });
+  if (proposal) for (let i = 0; i < SHEET_STRINGS; i++) if (proposal[i] && !(c.barre && i >= c.barre.from && i <= c.barre.to && c.frets[i] === c.barre.fret)) c.fingers[i] = proposal[i];
+  return c;
+}
+
+// Typed name ('' = go back to the automatic one).
+export function setChordName(chord, text) {
+  const t = String(text || '').trim();
+  if (!t) return finish({ ...chord, nameAuto: true });
+  return { ...finish(chord), name: t, nameAuto: false };
+}
+
+// The shape for renderDiagramSvg.
+export function chordShape(chord) {
+  const frets = chord.frets.slice();
+  const played = frets.filter((x) => x !== 'x');
+  const pos = played.filter((x) => x > 0);
+  let baseFret = 1;
+  if (pos.length && !played.includes(0)) {
+    const low = Math.min(...pos);
+    baseFret = Math.max(...pos) <= 5 && low === 1 ? 1 : low;
+  }
+  if (pos.length && played.includes(0) && Math.max(...pos) > 5) baseFret = Math.min(...pos); // open strings far from the nut: show where the fingers are
+  return { frets, baseFret, barres: chord.barre ? [{ ...chord.barre }] : [], fingers: chord.fingers.slice() };
+}
+
+// [{ string, midi }] of the strings that sound (low string first); the capo raises everything, open strings included.
+export function chordNotes(chord, capo = 0, tuning = SHEET_TUNING) {
+  const out = [];
+  chord.frets.forEach((f, i) => { if (f !== 'x') out.push({ string: i, midi: tuning[i] + capo + f }); });
+  return out;
+}
+
+export function chordMidi(chord, capo = 0, tuning = SHEET_TUNING) {
+  return chordNotes(chord, capo, tuning).map((n) => n.midi);
+}
+
+// { shape: name of the notes without the capo or '?', sounds: the real name with the capo (null without it or when unnamed) }.
+export function chordNames(chord, capo = 0) {
+  const shape = autoName(chord) || '?';
+  let sounds = null;
+  if (capo > 0 && shape !== '?') {
+    const m = chordMidi(chord, capo);
+    const r = m.length >= 2 ? identifyChord(m) : null;
+    sounds = r ? r.name : null;
+  }
+  return { shape, sounds };
+}
+
+// What the card shows: the name (typed or recognised) and how it sounds with the capo.
+export function chordLabel(chord, capo = 0) {
+  const names = chordNames(chord, capo);
+  if (chord.nameAuto || !chord.name) return { name: names.shape, sounds: names.sounds };
+  const sounds = capo > 0 && parseChord(chord.name) ? transposeChord(chord.name, capo, { preferFlats: true }) : null;
+  return { name: chord.name, sounds };
+}
+
+const SHEET_ROOTS = ['C', 'C#', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+const SHEET_QUALITIES = ['', 'm', '7', 'm7', 'maj7', 'sus4', 'sus2', 'dim', 'aug', '6', 'add9', '9'];
+export const SHEET_COMMON = ['C', 'G', 'D', 'A', 'E', 'F', 'Am', 'Em', 'Dm', 'Bm', 'C7', 'G7', 'D7', 'A7', 'E7', 'B7'];
+
+function normalizeQuery(q) {
+  const t = String(q || '').trim().replace(/\s+/g, '');
+  return t ? t[0].toUpperCase() + t.slice(1) : '';
+}
+
+// Chord names to offer while typing: the usual ones for an empty query, else the names that start with it.
+export function chordSuggestions(query, max = 12) {
+  const q = normalizeQuery(query);
+  if (!q) return SHEET_COMMON.slice();
+  const qRoot = (/^[A-G][#b]?/.exec(q) || [''])[0];
+  const out = [];
+  for (const r of SHEET_ROOTS) for (const ql of SHEET_QUALITIES) {
+    const n = r + ql;
+    if (n.startsWith(q) && getChordShapes(n).length) out.push({ n, rank: n === q ? 0 : r === qRoot ? 1 : 2 });
+  }
+  out.sort((a, b) => a.rank - b.rank);
+  return out.slice(0, max).map((x) => x.n);
+}
+
+// Ready chords for a name: every known shape (open, barre, other positions), best first.
+export function presetChords(query) {
+  const q = normalizeQuery(query);
+  if (!q) return [];
+  const parsed = parseChord(q);
+  if (!parsed) return [];
+  const name = parsed.root + parsed.quality + (parsed.bass ? '/' + parsed.bass : '');
+  return getChordShapes(q).map((shape) => {
+    const barre = shape.barres && shape.barres[0] ? shape.barres[0] : null;
+    const fingers = shape.fingers || defaultFingers(shape) || null;
+    return { name, chord: chordFromFrets(shape.frets, { fingers, barre, name }) };
+  });
+}
+
+// Notes for samplevoice.play: a strum from the low string up. `midi`: numbers (string = position) or { string, midi }.
+export function strumPlan(midi, { startSec = 0, staggerSec = SHEET_STAGGER_SEC, durSec = 2.5, vel = 0.8 } = {}) {
+  return midi.map((m, i) => {
+    const note = typeof m === 'number' ? m : m.midi;
+    return { hz: 440 * 2 ** ((note - 69) / 12), vel, startSec: startSec + i * staggerSec, endSec: startSec + i * staggerSec + durSec, string: typeof m === 'number' ? i : m.string };
+  });
+}
+
+// ---- operations on the song (new object each time) ----
+
+const withChords = (song, chords) => ({ ...song, sheet: { ...song.sheet, chords } });
+
+export function addChord(song, chord, index = song.sheet.chords.length) {
+  const list = song.sheet.chords.slice();
+  const at = Math.min(list.length, Math.max(0, index));
+  list.splice(at, 0, { ...sameDeep(chord), id: sheetId() });
+  return withChords(song, list);
+}
+
+// Replaces the chord at `index`, keeping its id.
+export function updateChord(song, index, chord) {
+  const list = song.sheet.chords.slice();
+  if (!list[index]) return song;
+  list[index] = { ...sameDeep(chord), id: list[index].id };
+  return withChords(song, list);
+}
+
+export function moveChord(song, from, to) {
+  const n = song.sheet.chords.length;
+  if (from === to || from < 0 || from >= n || to < 0 || to >= n) return song;
+  const list = song.sheet.chords.slice();
+  const [c] = list.splice(from, 1);
+  list.splice(to, 0, c);
+  return withChords(song, list);
+}
+
+export function duplicateChord(song, index) {
+  const c = song.sheet.chords[index];
+  return c ? addChord(song, c, index + 1) : song;
+}
+
+export function removeChord(song, index) {
+  if (!song.sheet.chords[index]) return song;
+  return withChords(song, song.sheet.chords.filter((_, i) => i !== index));
+}
+
+export function setSheetCapo(song, capo) {
+  return { ...song, sheet: { ...song.sheet, capo: Math.min(12, Math.max(0, capo)) } };
+}

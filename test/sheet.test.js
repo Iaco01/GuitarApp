@@ -1,0 +1,258 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  createSheet, emptyChord, toggleDot, toggleOpen, setBarre, clearBarre, chordShape, chordMidi, chordNames,
+  presetChords, strumPlan, addChord, moveChord, duplicateChord, removeChord, chordFromFrets, chordSuggestions, setChordName, chordLabel,
+} from '../src/sheet.js';
+import { migrateSong, validateSong } from '../src/model.js';
+
+const fromFrets = (s) => chordFromFrets(s.split(' ').map((t) => (t === 'x' ? 'x' : Number(t))));
+
+test('emptyChord has six open strings and no fingers', () => {
+  const c = emptyChord();
+  assert.deepEqual(c.frets, [0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(c.fingers, [null, null, null, null, null, null]);
+  assert.equal(c.barre, null);
+  assert.equal(c.nameAuto, true);
+  assert.ok(c.id);
+});
+
+test('toggleDot puts a finger, cycles 1-2-3-4, then frees the cell', () => {
+  let c = toggleDot(emptyChord(), 1, 3);
+  assert.equal(c.frets[1], 3);
+  assert.equal(c.fingers[1], 1);
+  const seen = [];
+  for (let i = 0; i < 3; i++) { c = toggleDot(c, 1, 3); seen.push(c.fingers[1]); }
+  assert.deepEqual(seen, [2, 3, 4]);
+  c = toggleDot(c, 1, 3);
+  assert.equal(c.frets[1], 0);
+  assert.equal(c.fingers[1], null);
+});
+
+test('toggleDot does not mutate its input', () => {
+  const c = emptyChord();
+  const before = JSON.stringify(c);
+  toggleDot(c, 2, 2);
+  assert.equal(JSON.stringify(c), before);
+});
+
+test('one note per string: a second finger moves the first', () => {
+  let c = toggleDot(emptyChord(), 2, 2);
+  c = toggleDot(c, 2, 5);
+  assert.equal(c.frets[2], 5);
+  assert.equal(c.fingers.filter(Boolean).length, 1);
+});
+
+test('the first finger proposed follows the shape (C: 3 2 . 1 .)', () => {
+  let c = fromFrets('x 0 0 0 0 0');
+  c = toggleDot(c, 4, 1); // B string, fret 1
+  c = toggleDot(c, 2, 2);
+  c = toggleDot(c, 1, 3);
+  assert.deepEqual(c.fingers, [null, 3, 2, null, 1, null]);
+});
+
+test('barre plus two dots gives the Am shape at the 5th fret (review point 2)', () => {
+  let c = setBarre(emptyChord(), 5, 0, 5);
+  assert.deepEqual(c.frets, [5, 5, 5, 5, 5, 5]);
+  c = toggleDot(c, 1, 7);
+  c = toggleDot(c, 2, 7);
+  assert.deepEqual(c.frets, [5, 7, 7, 5, 5, 5]);
+  assert.deepEqual(c.barre, { fret: 5, from: 0, to: 5 });
+  assert.equal(c.fingers[0], 1);
+  assert.equal(c.fingers[3], 1);
+  assert.ok(c.fingers[1] > 1 && c.fingers[2] > 1);
+});
+
+test('setBarre keeps higher notes already on those strings; needs at least two strings', () => {
+  let c = toggleDot(emptyChord(), 2, 7);
+  c = setBarre(c, 5, 0, 5);
+  assert.equal(c.frets[2], 7);
+  assert.equal(c.frets[0], 5);
+  const one = setBarre(emptyChord(), 3, 2, 2);
+  assert.equal(one.barre, null);
+  assert.deepEqual(one.frets, [0, 0, 0, 0, 0, 0]);
+  // from > to is accepted in either order
+  assert.deepEqual(setBarre(emptyChord(), 1, 5, 0).barre, { fret: 1, from: 0, to: 5 });
+});
+
+test('clearBarre frees the barre strings; tapping inside the barre removes it', () => {
+  let c = setBarre(emptyChord(), 5, 0, 5);
+  c = toggleDot(c, 1, 7);
+  const cleared = clearBarre(c);
+  assert.equal(cleared.barre, null);
+  assert.deepEqual(cleared.frets, [0, 7, 0, 0, 0, 0]);
+  const tapped = toggleDot(c, 3, 5);
+  assert.equal(tapped.barre, null);
+});
+
+test('a note that makes the barre impossible drops it', () => {
+  let c = setBarre(emptyChord(), 5, 0, 5);
+  c = toggleOpen(c, 2); // mute a string inside the barre
+  assert.equal(c.frets[2], 'x');
+  assert.equal(c.barre, null);
+});
+
+test('toggleOpen alternates open and muted; a finger turns into a mute', () => {
+  let c = toggleOpen(emptyChord(), 0);
+  assert.equal(c.frets[0], 'x');
+  c = toggleOpen(c, 0);
+  assert.equal(c.frets[0], 0);
+  c = toggleDot(c, 1, 3);
+  c = toggleOpen(c, 1);
+  assert.equal(c.frets[1], 'x');
+  assert.equal(c.fingers[1], null);
+});
+
+test('chordNames: Am with and without capo', () => {
+  const am = fromFrets('x 0 2 2 1 0');
+  assert.deepEqual(chordNames(am, 0), { shape: 'Am', sounds: null });
+  assert.deepEqual(chordNames(am, 2), { shape: 'Am', sounds: 'Bm' });
+});
+
+test('chordNames: unrecognised or empty chords are "?" and never throw (review point 4)', () => {
+  const muted = fromFrets('x x x x x x');
+  assert.deepEqual(chordNames(muted, 0), { shape: '?', sounds: null });
+  assert.deepEqual(chordNames(muted, 3), { shape: '?', sounds: null });
+  const one = fromFrets('x 3 x x x x');
+  assert.equal(chordNames(one, 0).shape, '?');
+  assert.deepEqual(chordMidi(one, 0), [48]);
+  const odd = fromFrets('1 1 1 1 1 1');
+  assert.equal(typeof chordNames(odd, 0).shape, 'string');
+  assert.deepEqual(chordMidi(muted, 0), []);
+});
+
+test('the auto name is stored and follows the edits; a typed name sticks', () => {
+  let c = fromFrets('x 0 2 2 1 0');
+  assert.equal(c.name, 'Am');
+  c = toggleDot(c, 4, 2); // changes the chord
+  assert.notEqual(c.name, 'Am');
+  c = setChordName(c, 'La minore');
+  assert.equal(c.nameAuto, false);
+  c = toggleDot(c, 5, 3);
+  assert.equal(c.name, 'La minore');
+  c = setChordName(c, '');
+  assert.equal(c.nameAuto, true);
+});
+
+test('chordLabel: the name on the card and what it sounds like with the capo (review point 3)', () => {
+  const am = fromFrets('x 0 2 2 1 0');
+  assert.deepEqual(chordLabel(am, 0), { name: 'Am', sounds: null });
+  assert.deepEqual(chordLabel(am, 2), { name: 'Am', sounds: 'Bm' });
+  const typed = setChordName(am, 'Am7');
+  assert.deepEqual(chordLabel(typed, 2), { name: 'Am7', sounds: 'Bm7' });
+  assert.deepEqual(chordLabel(chordFromFrets(['x', 'x', 'x', 'x', 'x', 'x']), 0), { name: '?', sounds: null });
+});
+
+test('chordMidi: G shape, capo 0 and 2', () => {
+  const g = fromFrets('3 2 0 0 0 3');
+  assert.deepEqual(chordMidi(g, 0), [43, 47, 50, 55, 59, 67]);
+  assert.deepEqual(chordMidi(g, 2), [45, 49, 52, 57, 61, 69]);
+});
+
+test('chordShape feeds the diagram renderer', () => {
+  const f = setBarre(emptyChord(), 1, 0, 5);
+  const sh = chordShape(f);
+  assert.equal(sh.baseFret, 1);
+  assert.deepEqual(sh.barres, [{ fret: 1, from: 0, to: 5 }]);
+  assert.equal(sh.frets.length, 6);
+  assert.equal(chordShape(fromFrets('5 7 7 5 5 5')).baseFret, 5);
+  assert.deepEqual(chordShape(emptyChord()).barres, []);
+});
+
+test('presetChords: F has a barre on the first fret; unknown names give []', () => {
+  const list = presetChords('F');
+  assert.ok(list.length >= 1);
+  assert.ok(list.some((p) => p.chord.barre && p.chord.barre.fret === 1));
+  assert.ok(list.every((p) => p.name === 'F' && p.chord.frets.length === 6 && p.chord.id));
+  assert.ok(presetChords('f').length >= 1, 'case-insensitive root');
+  assert.ok(presetChords('am').length >= 1 && presetChords('am')[0].name === 'Am');
+  assert.deepEqual(presetChords('Zzz'), []);
+  assert.deepEqual(presetChords(''), []);
+  // alternative positions come too
+  assert.ok(presetChords('Am').length >= 2);
+  // every shape carries fingers when the db has them
+  assert.ok(presetChords('Am')[0].chord.fingers.some(Boolean));
+});
+
+test('presetChords of a shape sounds like the name (round trip through the recogniser)', () => {
+  for (const q of ['C', 'G', 'D', 'A', 'E', 'Am', 'Em', 'Dm', 'F', 'C7', 'G7', 'Bm']) {
+    const first = presetChords(q)[0];
+    assert.equal(chordNames(first.chord, 0).shape, q, q);
+  }
+});
+
+test('chordSuggestions: common chords for an empty query, prefixes otherwise', () => {
+  const none = chordSuggestions('');
+  assert.ok(none.includes('Am') && none.includes('G') && none.length <= 16);
+  const a = chordSuggestions('a');
+  assert.ok(a.every((n) => n[0] === 'A') && a.includes('Am') && a.includes('A7'));
+  assert.ok(chordSuggestions('f#').every((n) => n.startsWith('F#')));
+  assert.deepEqual(chordSuggestions('zz'), []);
+});
+
+test('strumPlan: six notes, low to high, 12 ms apart', () => {
+  const plan = strumPlan(chordMidi(fromFrets('3 2 0 0 0 3'), 0));
+  assert.equal(plan.length, 6);
+  for (let i = 1; i < 6; i++) assert.ok(plan[i].hz > plan[i - 1].hz);
+  plan.forEach((n, i) => {
+    assert.ok(Math.abs(n.startSec - i * 0.012) < 1e-9);
+    assert.ok(n.endSec > n.startSec);
+    assert.equal(n.vel, 0.8);
+    assert.equal(n.string, i);
+  });
+  assert.ok(Math.abs(plan[0].hz - 98) < 0.1);
+  const one = strumPlan([{ string: 3, midi: 55 }], { durSec: 1.2 });
+  assert.equal(one.length, 1);
+  assert.equal(one[0].string, 3);
+  assert.ok(Math.abs(one[0].endSec - 1.2) < 1e-9);
+  assert.deepEqual(strumPlan([]), []);
+});
+
+test('sheet operations: add, move, duplicate, remove keep ids unique and do not mutate', () => {
+  let song = createSheet({ title: 'Prova' });
+  const a = fromFrets('x 0 2 2 1 0');
+  const b = fromFrets('x 3 2 0 1 0');
+  const c = fromFrets('3 2 0 0 0 3');
+  song = addChord(song, a);
+  song = addChord(song, b);
+  song = addChord(song, c);
+  assert.deepEqual(song.sheet.chords.map((x) => x.name), ['Am', 'C', 'G']);
+  const moved = moveChord(song, 0, 2);
+  assert.deepEqual(moved.sheet.chords.map((x) => x.name), ['C', 'G', 'Am']);
+  assert.deepEqual(song.sheet.chords.map((x) => x.name), ['Am', 'C', 'G']);
+  assert.deepEqual(moveChord(song, 1, 1).sheet.chords.map((x) => x.name), ['Am', 'C', 'G']);
+  assert.deepEqual(moveChord(song, 5, 0).sheet.chords.map((x) => x.name), ['Am', 'C', 'G']);
+  const dup = duplicateChord(song, 1);
+  assert.deepEqual(dup.sheet.chords.map((x) => x.name), ['Am', 'C', 'C', 'G']);
+  assert.equal(new Set(dup.sheet.chords.map((x) => x.id)).size, 4);
+  const ins = addChord(song, fromFrets('0 2 2 1 0 0'), 1);
+  assert.deepEqual(ins.sheet.chords.map((x) => x.name), ['Am', 'E', 'C', 'G']);
+  // adding the same object twice still gives distinct ids
+  const twice = addChord(addChord(createSheet(), a), a);
+  assert.equal(new Set(twice.sheet.chords.map((x) => x.id)).size, 2);
+  const rem = removeChord(song, 1);
+  assert.deepEqual(rem.sheet.chords.map((x) => x.name), ['Am', 'G']);
+  assert.equal(song.sheet.chords.length, 3);
+});
+
+test('createSheet and the song model', () => {
+  const s = createSheet();
+  assert.equal(s.kind, 'sheet');
+  assert.equal(s.title, 'Nuova scheda');
+  assert.equal(s.sheet.capo, 0);
+  assert.deepEqual(s.sheet.chords, []);
+  assert.deepEqual(s.sheet.tuning, [40, 45, 50, 55, 59, 64]);
+  assert.equal(createSheet({ capo: 3 }).sheet.capo, 3);
+  assert.equal(validateSong(s).ok, true);
+  const m = migrateSong(addChord(s, fromFrets('x 0 2 2 1 0')));
+  assert.equal(m.kind, 'sheet');
+  assert.equal(m.sheet.chords.length, 1);
+  assert.equal(validateSong(m).ok, true);
+  // a broken sheet is rejected, a half written one is repaired
+  assert.equal(validateSong({ ...s, sheet: { capo: 20, chords: [] } }).ok, false);
+  assert.equal(validateSong({ ...s, sheet: null }).ok, false);
+  const fixed = migrateSong({ ...s, sheet: { chords: [{ frets: [0, 2] }] } });
+  assert.equal(fixed.sheet.chords[0].frets.length, 6);
+  assert.equal(fixed.sheet.capo, 0);
+  assert.equal(validateSong(fixed).ok, true);
+});
