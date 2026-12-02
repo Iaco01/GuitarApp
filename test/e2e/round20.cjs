@@ -211,11 +211,10 @@ const ONLY = process.argv[2] || '';
       await page.locator('.rs-preset[data-id="44-ballata"]').tap();
       rec('B2 choosing "Ballata" gives D - - U - U D U', (await barCellsOf(page, 0)) === 'D--U-UDU' && (await gridVals(page)) === 'D--U-UDU', await barCellsOf(page, 0));
       await page.locator('#rs-grid .rs-cell[data-c="3"]').tap();
-      await page.locator('#rs-grid .rs-cell[data-c="3"]').tap();
-      rec('B3 two taps on cell 4 turn U into pause then x', (await gridVals(page)) === 'D---' + '-UDU'.replace('-UDU', '-UDU').slice(0) .replace('', '') || (await gridVals(page)) === 'D--x-UDU', await gridVals(page));
+      rec('B3 one tap on cell 4 turns U into x', (await gridVals(page)) === 'D--x-UDU', await gridVals(page));
       await page.locator('#rs-section').tap();
       const all = await Promise.all([0, 1, 2, 3].map((i) => barCellsOf(page, i)));
-      rec('B4 "Usa questo ritmo in tutta la sezione": the 4 bars show the same arrows', all.every((x) => x === 'D--x-UDU' || x === 'D---' + 'UDU'.slice(0)) || new Set(all).size === 1, all.join('|'));
+      rec('B4 "Usa questo ritmo in tutta la sezione": the 4 bars show the same arrows', all.every((x) => x === 'D--x-UDU'), all.join('|'));
       // save the rhythm as "Mio"
       await page.locator('#rs-save').tap();
       await page.fill('#rs-name', 'Mio');
@@ -236,6 +235,7 @@ const ONLY = process.argv[2] || '';
       rec('B7 "Parti da zero" leaves 8 pauses', (await gridVals(page)) === '--------' && (await barCellsOf(page, 0, 1)) === '--------');
       // split: two chords
       await page.locator('#rs-split').tap();
+      await page.locator('#rs-halves .ow-seg-btn[data-half="0"]').tap();
       await page.locator('.rs-chip[aria-label="Accordo G"]').tap();
       await page.locator('#rs-halves .ow-seg-btn[data-half="1"]').tap();
       await page.locator('.rs-chip[aria-label="Accordo C"]').tap();
@@ -288,6 +288,80 @@ const ONLY = process.argv[2] || '';
         await ctx.close();
       }
     }
+  }
+
+
+  // ---------------- task 6: "Crea brano" from a sheet and the user trial with touch gestures ----------------
+  if (!ONLY || ONLY === '6') {
+    const trial = {};
+    const TRIAL_DEVS = [['SE', devices['iPhone SE (3rd gen)']], ['iPhone13', devices['iPhone 13']], ['Pixel7', devices['Pixel 7']]];
+    for (const [label, opts] of TRIAL_DEVS) {
+      const { ctx, page } = await open(opts);
+      const T = `[${label}]`;
+      let taps = 0;
+      const tap = async (sel) => { taps++; await page.locator(sel).first().tap(); };
+      const run = async (name, fn) => { taps = 0; const t0 = Date.now(); await fn(); trial[`${label}/${name}`] = { taps, ms: Date.now() - t0 }; return taps; };
+      // a sheet with 4 chords, opened
+      await putSongs(page, [sheetOf('Brano di prova')]);
+      await page.reload();
+      await page.waitForSelector('#sec-sheets .songs li');
+      await page.locator('#sec-sheets .song-row').first().tap();
+      await page.waitForSelector('.sc[data-id]');
+      // 1: sheet -> own song -> Play
+      const n1 = await run('1 crea e suona', async () => {
+        await tap('#btn-make-song');
+        await waitOwn(page);
+        await tap('#ow-play');
+        await page.waitForFunction(() => window.__gapp.own.played.length > 3, null, { timeout: 8000 });
+      });
+      rec(`U1 ${T} sheet -> "Crea brano" -> Suona: at most 2 taps to hear it`, n1 <= 2 && (await barNames(page)).join() === 'Am,F,C,G', `${n1} taps`);
+      await page.locator('#ow-play').tap();
+      await page.waitForFunction(() => window.__gapp.own.player.state === 'paused');
+      // 2: Ritornello x2 with 4 bars and another rhythm
+      const n2 = await run('2 ritornello x2 ritmo diverso', async () => {
+        await tap('#ow-add-section');
+        await tap('.ad-chip[data-name="Ritornello"]');
+        await page.waitForSelector('.ow-sec[data-s="1"]');
+        await tap('.ow-times[data-s="1"]');
+        await tap('.ob[data-s="1"][data-b="0"]');
+        await page.waitForSelector('#rs-grid');
+        await tap('.rs-preset[data-id="44-folk"]');
+        await tap('#rs-section');
+        await tap('#rs-done');
+        await page.waitForSelector('.rs-panel', { state: 'detached' });
+      });
+      const c2 = await gq(page, () => { const s = window.__gapp.own.song.own; return { name: s.sections[1].name, bars: s.sections[1].bars.length, times: s.order[1].times, rhy: s.sections[1].bars.every((b) => b.rhythmId === '44-folk') }; });
+      rec(`U2 ${T} "Ritornello" x2, 4 bars, another rhythm in 7 taps`, c2.name === 'Ritornello' && c2.bars === 4 && c2.times === 2 && c2.rhy && n2 <= 7, `${n2} taps ${JSON.stringify(c2)}`);
+      // 3: draw a rhythm from zero and save it
+      const n3 = await run('3 ritmo da zero salvato', async () => {
+        await tap('.ob[data-s="0"][data-b="0"]');
+        await page.waitForSelector('#rs-grid');
+        await tap('#rs-clear');
+        for (const i of [0, 2, 3, 6]) await tap(`#rs-grid .rs-cell[data-c="${i}"]`);
+        await tap('#rs-save');
+        await page.fill('#rs-name', 'Prova');
+        await tap('#rs-name-ok');
+        await tap('#rs-done');
+        await page.waitForSelector('.rs-panel', { state: 'detached' });
+      });
+      const c3 = await gq(page, () => { const o = window.__gapp.own.song.own; return { saved: o.rhythms.map((r) => r.name + ':' + r.cells.join('')).join() }; });
+      rec(`U3 ${T} a rhythm drawn from zero and saved (D at 1, 2, 2e, 3e: cells tapped once each = D)`, c3.saved === 'Prova:D-DD--D-' && n3 <= 9, `${n3} taps ${JSON.stringify(c3)}`);
+      // 4: 3/4 and undo
+      const n4 = await run('4 tre quarti e annulla', async () => {
+        await tap('#ow-summary');
+        await tap('#set-meter .ow-seg-btn[data-value="3/4"]');
+        await tap('#set-adapted-undo');
+        await tap('#set-done');
+      });
+      rec(`U4 ${T} to 3/4 and back with Annulla in 4 taps`, (await gq(page, () => window.__gapp.own.song.own.meter)) === '4/4' && n4 <= 4, `${n4} taps`);
+      // touch targets of the main screen
+      const small = await gq(page, () => [...document.querySelectorAll('.own-screen button, .own-screen input')].filter((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && (r.height < 43.5 || r.width < 43.5); }).map((b) => (b.id || b.className) + ' ' + Math.round(b.getBoundingClientRect().width) + 'x' + Math.round(b.getBoundingClientRect().height)));
+      rec(`U5 ${T} every button of the song screen is at least 44 px`, small.length === 0, small.join(' | '));
+      await page.screenshot({ path: path.join(OUT, `trial-${label}.png`) });
+      await ctx.close();
+    }
+    fs.writeFileSync(path.join(OUT, 'trial.json'), JSON.stringify(trial, null, 1));
+    console.log(JSON.stringify(trial));
   }
 
   console.log(errors.length ? 'PAGE ERRORS ' + errors.join(' | ') : 'no page errors');

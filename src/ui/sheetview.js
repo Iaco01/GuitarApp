@@ -10,6 +10,7 @@ import { addChord, moveChord, duplicateChord, removeChord, setSheetCapo, setShee
 import { createSheetAudio } from './sheetaudio.js';
 import { openFretboard } from './fretboard.js';
 import { applyTheme } from './songview.js';
+import { createOwnSong } from '../own.js';
 
 const SV_HOLD_MS = 400;
 const SV_MOVE_PX = 10;
@@ -192,7 +193,19 @@ export function showSheetScreen(root, songId) {
   const undoBtn = domEl('button', { type: 'button', class: 'btn', id: 'btn-undo', onclick: undo }, [domEl('span', { class: 'ico' }), 'Annulla']);
   undoBtn.firstChild.innerHTML = SV_UNDO_ICON;
   const addBtn = domEl('button', { type: 'button', class: 'btn primary', id: 'btn-add-chord', onclick: () => openAddSheet() }, '+ Accordo');
-  const bar = domEl('div', { class: 'sv-bar' }, domEl('div', { class: 'sv-bar-in' }, undoBtn, addBtn));
+  // a song of your own from these chords: bars with a chord and a rhythm each, ready to play
+  const makeBtn = domEl('button', { type: 'button', class: 'btn', id: 'btn-make-song', onclick: () => makeSong() }, 'Crea brano');
+  function makeSong() {
+    try {
+      const own = createOwnSong({ title: song.title && song.title !== 'Nuova scheda' ? song.title : 'Nuovo brano', sheet: song });
+      own.view.theme = song.view.theme;
+      const saved = saveSong(own);
+      window.location.hash = '#/own/' + encodeURIComponent(saved.id);
+    } catch (err) {
+      msg.textContent = err.message || String(err);
+    }
+  }
+  const bar = domEl('div', { class: 'sv-bar' }, domEl('div', { class: 'sv-bar-in' }, undoBtn, makeBtn, addBtn));
 
   // ---- cards ----
   const grid = domEl('div', { class: 'sc-grid', id: 'sc-grid' });
@@ -245,6 +258,7 @@ export function showSheetScreen(root, songId) {
     paintCols();
     paintGrid();
     undoBtn.disabled = history.length === 0;
+    makeBtn.hidden = song.sheet.chords.length === 0;
   }
 
   // ---- reorder: long press, then drag ----

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   RHYTHM_PRESETS, OWN_METERS, cellsPerBar, createOwnSong, barCells, setBarChord, joinBarChords, setBarCells, applyRhythmToSection, copyBarToNext, addBar, removeBar,
   moveBar, addSection, renameSection, removeSection, setOrder, setSectionTimes, saveRhythm, deleteRhythm, setMeter, setSub, buildOwnTimeline, buildOwnNotePlan,
-  ownMatchRhythm, chordAtCell, ownLibraryMeta, setOwnSetting, addToPalette, ownTotalBars, ownRhythmById, ownDefaultRhythmId,
+  ownMatchRhythm, chordAtCell, ownLibraryMeta, setOwnSetting, addToPalette, ownTotalBars, ownRhythmById, ownDefaultRhythmId, cellLabel, ownNextCell, setBarRhythm,
 } from '../src/own.js';
 import { createSheet, addChord, removeChord, chordFromFrets, updateChord } from '../src/sheet.js';
 import { migrateSong, validateSong } from '../src/model.js';
@@ -121,6 +121,7 @@ test('sections and order: x N, unrolled bars, a section cannot lose its place by
   s = addSection(s, 'Ritornello');
   assert.equal(s.own.sections.length, 2);
   assert.equal(s.own.sections[1].name, 'Ritornello');
+  assert.deepEqual(s.own.sections[1].bars.map((x) => x.chords.length), [1, 1, 1, 1], 'a new section starts with the chords of the palette');
   assert.deepEqual(s.own.order.map((e) => e.times), [2, 1]);
   assert.equal(ownTotalBars(s), 12);
   s = renameSection(s, 1, 'Coro');
@@ -315,6 +316,19 @@ test('own songs: migrateSong keeps kind own, validation, export and import keep 
   assert.equal(parsed.invalid.length, 0, JSON.stringify(parsed.invalid));
   assert.equal(parsed.songs.length, 1);
   assert.deepEqual(parsed.songs[0].own, s.own);
+});
+
+test('cell labels, tap cycle and bar rhythm', () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].map((i) => cellLabel('4/4', 8, i)), ['1', 'e', '2', 'e', '3', 'e', '4', 'e']);
+  assert.deepEqual([0, 1, 2, 3, 4].map((i) => cellLabel('4/4', 16, i)), ['1', 'e', '&', 'a', '2']);
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map((i) => cellLabel('6/8', 8, i)), ['1', '2', '3', '4', '5', '6']);
+  assert.deepEqual(['-', 'D', 'U', 'x', '-'].map(ownNextCell), ['D', 'U', 'x', '-', 'D']);
+  let s = createOwnSong({ sheet: sheetWith(3) });
+  s = setBarCells(s, 0, 0, Array(8).fill('D'));
+  const t = setBarRhythm(s, 0, 0, '44-folk');
+  assert.equal(t.own.sections[0].bars[0].rhythmId, '44-folk');
+  assert.equal(t.own.sections[0].bars[0].cells, undefined);
+  assert.equal(setBarRhythm(s, 0, 0, 'nope'), s);
 });
 
 test('library line and palette additions', () => {

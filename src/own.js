@@ -62,8 +62,9 @@ export function cellsPerBar(meter, sub = 8) {
 export const ownBeatsPerBar = (meter) => (meter === '3/4' ? 3 : meter === '6/8' ? 2 : 4);
 export const ownTimeSignature = (meter) => (meter === '3/4' ? [3, 4] : meter === '6/8' ? [6, 8] : [4, 4]);
 export const ownDefaultRhythmId = (meter) => RHYTHM_PRESETS[meter][0].id;
-// What a tap does to a cell: down, up, pause, damped, down...
-export const ownNextCell = (v) => (v === 'D' ? 'U' : v === 'U' ? '-' : v === '-' ? 'x' : 'D');
+// What a tap does to a cell: pause -> down -> up -> damped -> pause. A pause comes first because "start from zero" is a bar of pauses:
+// the first tap on it must give a down stroke (found in the touch trial: with the order down-up-pause-damped it gave x).
+export const ownNextCell = (v) => (v === '-' ? 'D' : v === 'D' ? 'U' : v === 'U' ? 'x' : '-');
 // How a cell is counted under the grid: "1 e 2 e 3 e 4 e" for eighths, "1 e & a" for sixteenths, "1 2 3 4 5 6" in 6/8.
 export function cellLabel(meter, sub, i) {
   if (sub === 16) {
@@ -298,12 +299,13 @@ export function moveBar(song, s, from, to) {
   return ownMapSection(song, s, (y) => ({ ...y, bars }));
 }
 
-// A new section (4 empty bars with the rhythm of the last section), added to the order once.
+// A new section: 4 bars with the first chords of the palette (as a new song) and the rhythm of the last section, added to the order once.
 export function addSection(song, name = 'Strofa') {
   const lastSec = song.own.sections[song.own.sections.length - 1];
   const lastBar = lastSec && lastSec.bars[lastSec.bars.length - 1];
   const proto = lastBar && lastBar.cells ? { cells: lastBar.cells.slice() } : { rhythmId: (lastBar && lastBar.rhythmId) || ownDefaultRhythmId(song.own.meter) };
-  const sec = ownNewSection(String(name).trim() || 'Sezione', Array.from({ length: OWN_DEFAULT_BARS }, () => ({ chords: [], ...proto })));
+  const pal = song.own.palette;
+  const sec = ownNewSection(String(name).trim() || 'Sezione', Array.from({ length: OWN_DEFAULT_BARS }, (_, i) => ({ chords: pal.length ? [{ chordId: pal[i % pal.length].id, fromCell: 0 }] : [], ...proto })));
   return ownWith(song, { sections: [...song.own.sections, sec], order: [...song.own.order, { sectionId: sec.id, times: 1 }] });
 }
 
