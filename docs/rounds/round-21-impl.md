@@ -63,3 +63,16 @@ Requisito costante: **UI semplice e capibile**.
 5. **Report** `docs/reports/round-21-impl.md`, con le misure, gli screenshot descritti e cosa provare sul telefono. Decisioni in `docs/DECISIONS.md` (sezione "Round 21").
 
 Regole: zero dipendenze, convenzioni dei moduli, `npm test` verde a ogni commit, commit per percorso con le righe di attribuzione abituali, niente push, nessun processo lasciato acceso.
+
+## Aggiunta dell'utente (durante il round): con il capo non si riesce a mutare una corda
+"Quando disegno e metto il capo, non riesco a selezionare per mutare una corda." Nell'editor del manico, con il capo ≥ 1, la riga ○/× non risponde ai tocchi.
+
+Ipotesi del coordinatore, da verificare con un e2e prima di correggere:
+- dal round 19 la riga ○/× è disegnata sopra la barra del capo, cioè dentro la zona spenta;
+- quella zona o la tavola del manico (`board`, il cui `pointerdown` esce subito nelle righe ≤ capo) le stanno sopra e intercettano il tocco;
+- in alternativa la riga resta in cima mentre il manico scorre fino al capo.
+
+Da fare (priorità alta, prima della UI delle parti):
+- **e2e che riproduce il bug**: SE e 360 con `hasTouch`, capo 0, 1, 3, 9 e 12. Tocca × su ciascuna delle 6 corde, poi ○ di nuovo; l'accordo salvato cambia ogni volta e il nome si aggiorna.
+- **Correzione**: la riga ○/× sta **subito sopra la barra del capo**, sempre toccabile (≥ 44 px), sopra la zona spenta; il manico la porta in vista all'apertura e al cambio del capo. Nessun tocco sulla zona spenta deve "rubare" il tocco alla riga.
+- Verifica anche nel tema scuro e in orizzontale.
