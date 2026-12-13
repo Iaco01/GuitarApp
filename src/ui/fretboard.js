@@ -5,7 +5,7 @@
 import { domEl, domClear } from './dom.js';
 import { renderDiagramSvg } from '../diagram.js';
 import { getDevice, saveDevice } from '../storage.js';
-import { emptyChord, toggleDot, toggleOpen, setBarre, setChordName, chordShape, chordLabel, chordNotes, strumPlan, addChord, updateChord, removeChord, setSheetCapo, SHEET_MAX_FRET } from '../sheet.js';
+import { emptyChord, toggleDot, toggleOpen, setBarre, setChordName, chordShape, chordLabel, chordNotes, strumPlan, addChordWithId, updateChord, removeChord, setSheetCapo, SHEET_MAX_FRET } from '../sheet.js';
 
 const FB_MOVE_PX = 10;
 const FB_STRING_NAMES = ['Mi basso', 'La', 'Re', 'Sol', 'Si', 'Mi cantino'];
@@ -21,7 +21,7 @@ const fbBlank = (c) => c.frets.every((f) => f === 0);
 
 // Opens the editor over the current screen. `index`: the chord to edit, or null for a new one (added to the sheet at the first change;
 // `startChord` = a ready chord to start from, added at once). Returns close({ silent }).
-export function openFretboard({ song, index = null, startChord = null, audio, onChange, onDone }) {
+export function openFretboard({ song, index = null, startChord = null, partId, audio, onChange, onDone }) {
   let cur = song;
   let idx = index;
   let chord = index !== null && song.sheet.chords[index] ? song.sheet.chords[index] : startChord ? { ...startChord } : emptyChord();
@@ -33,8 +33,9 @@ export function openFretboard({ song, index = null, startChord = null, audio, on
 
   function store() {
     if (idx === null) {
-      cur = addChord(cur, chord);
-      idx = cur.sheet.chords.length - 1;
+      const r = addChordWithId(cur, chord, { partId }); // in the part it was started from, at its end
+      cur = r.song;
+      idx = cur.sheet.chords.findIndex((c) => c.id === r.chordId);
       chord = cur.sheet.chords[idx];
     } else cur = updateChord(cur, idx, chord);
     onChange(cur);

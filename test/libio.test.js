@@ -161,3 +161,26 @@ test('stripAudio keeps the anchors map and a full round trip keeps offset and an
   assert.deepEqual(parsed.songs[0].audio.anchors, { 1: 42.5 });
   assert.equal(parsed.songs[0].audio.fileName, 'x.mp3');
 });
+
+test('export and import keep the parts of a sheet; an export without parts imports as one unnamed part (round 21)', async () => {
+  const { createSheet, addChord, addPart, chordFromFrets, renamePart, sheetParts } = await import('../src/sheet.js');
+  let sh = createSheet({ title: 'Con parti' });
+  sh = renamePart(sh, sheetParts(sh)[0].id, 'Strofa');
+  sh = addChord(sh, chordFromFrets([0, 3, 2, 0, 1, 0], { name: 'C' }));
+  const r = addPart(sh, 'Ritornello');
+  sh = addChord(r.song, chordFromFrets([3, 2, 0, 0, 0, 3], { name: 'G' }), { partId: r.partId });
+  const a = fakeStorage();
+  saveSong(sh, a);
+  const parsed = parseExport(JSON.stringify(buildExport(a)));
+  assert.equal(parsed.songs.length, 1);
+  const got = parsed.songs[0].sheet;
+  assert.deepEqual(got.parts.map((p) => p.name), ['Strofa', 'Ritornello']);
+  assert.deepEqual(got.parts.map((p) => p.chordIds.length), [1, 1]);
+  // an older export: no parts at all
+  const old = JSON.parse(JSON.stringify(buildExport(a)));
+  delete old.songs[0].sheet.parts;
+  const parsedOld = parseExport(JSON.stringify(old));
+  assert.equal(parsedOld.songs[0].sheet.parts.length, 1);
+  assert.equal(parsedOld.songs[0].sheet.parts[0].name, '');
+  assert.equal(parsedOld.songs[0].sheet.parts[0].chordIds.length, 2);
+});

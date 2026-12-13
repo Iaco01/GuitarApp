@@ -977,3 +977,46 @@ h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
 .rs-quick { gap: 8px; }
 .rs-quick .btn.big { width: 100%; }
 .ow-adapted { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; padding: 4px 4px 4px 12px; border-radius: 10px; background: color-mix(in srgb, var(--warn) 22%, var(--card)); font-size: 14px; }
+
+/* Parts of a sheet (round 21): titles you can close, jump buttons, "+ Parte" */
+#sc-grid { position: relative; }
+.sc-parts[data-cols="5"] .sc-grid, .sc-parts[data-cols="6"] .sc-grid { gap: 6px; }
+.sp-jump {
+  position: sticky; top: 0; z-index: 8; display: flex; gap: 8px; margin: 0 -2px 8px; padding: 6px 2px; overflow-x: auto; overscroll-behavior-x: contain;
+  background: var(--bg); border-bottom: 1px solid var(--line); scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+.sp-jump::-webkit-scrollbar { display: none; }
+.sp-jump[hidden], .sp-add[hidden], .sp-add-hint[hidden] { display: none !important; }
+.sp-jump-btn {
+  appearance: none; flex: none; min-height: 44px; max-width: 60vw; padding: 0 16px; border: 1px solid var(--line); border-radius: 22px; background: var(--card);
+  color: var(--fg); font: 700 16px var(--ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+}
+.sp-jump-btn.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.sp { margin-bottom: 14px; scroll-margin-top: 64px; border-radius: 14px; }
+.sp.drop { outline: 3px solid var(--accent); outline-offset: 2px; }
+.sp-head { display: flex; align-items: center; gap: 2px; min-height: 48px; margin-bottom: 6px; }
+.sp-toggle, .sp-menu { appearance: none; flex: none; width: 44px; height: 44px; border: 0; border-radius: 12px; background: transparent; color: var(--muted); font: 700 22px/1 var(--ui); cursor: pointer; }
+.sp-toggle:active, .sp-menu:active { background: var(--line); }
+.sp-menu { font-size: 24px; }
+.sp-name {
+  appearance: none; flex: 1; min-width: 0; min-height: 44px; padding: 0 8px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--fg);
+  font: 800 21px/1.2 var(--ui); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: text;
+}
+.sp-name.unnamed { color: var(--muted); font-weight: 600; }
+.sp-name:active { border-color: var(--line); }
+.sp-name-input { flex: 1; min-width: 0; box-sizing: border-box; height: 44px; padding: 0 10px; border: 2px solid var(--accent); border-radius: 10px; background: var(--bg); color: var(--fg); font: 800 20px var(--ui); }
+.sp-count { flex: none; font: 600 14px var(--ui); color: var(--muted); }
+.sp.collapsed { border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+.sp.collapsed .sp-head { margin-bottom: 2px; }
+.sp-add {
+  appearance: none; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 10px; width: 100%; min-height: 56px; margin-top: 12px; padding: 6px 12px;
+  border: 2px dashed var(--line); border-radius: 14px; background: transparent; color: var(--fg); cursor: pointer;
+}
+.sp-add-plus { font: 800 17px var(--ui); color: var(--accent); }
+.sp-add-hint { font: 500 14px var(--ui); color: var(--muted); }
+.sp-other { display: flex; gap: 8px; align-items: center; }
+.sp-other .ad-search { flex: 1; min-width: 0; }
+.sp-names .ad-chip { min-height: 48px; padding: 0 14px; font: 700 16px var(--ui); }
+
+.sv-bar .btn.primary { min-width: 0; flex-direction: column; line-height: 1.15; white-space: nowrap; overflow: hidden; }
+.sv-add-in { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 14px var(--ui); opacity: .92; }

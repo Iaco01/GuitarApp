@@ -6,7 +6,7 @@ import { getSong, saveSong } from '../storage.js';
 import { migrateSong } from '../model.js';
 import { renderDiagramSvg } from '../diagram.js';
 import { SOUND_LIST, DEFAULT_SOUND, isSound } from '../samples.js';
-import { addChord, moveChord, duplicateChord, removeChord, setSheetCapo, setSheetCols, sheetCols, SHEET_COLS_MIN, SHEET_COLS_MAX, chordShape, chordLabel, chordMidi, strumPlan, presetChords, chordSuggestions, nearbyChords } from '../sheet.js';
+import { addChordWithId, moveChord, duplicateChord, removeChord, sheetParts, partOfChord, addPart, renamePart, removePart, movePart, duplicatePart, moveChordToPart, copyChordToPart, setPartCollapsed, setSheetCapo, setSheetCols, sheetCols, SHEET_COLS_MIN, SHEET_COLS_MAX, chordShape, chordLabel, chordMidi, strumPlan, presetChords, chordSuggestions, nearbyChords } from '../sheet.js';
 import { createSheetAudio } from './sheetaudio.js';
 import { openFretboard } from './fretboard.js';
 import { applyTheme } from './songview.js';
@@ -22,6 +22,9 @@ const SV_SUN = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stro
 const SV_MOON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg>';
 const SV_PLAY_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
 const SV_UNDO_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>';
+
+const SV_PART_NAMES = ['Intro', 'Strofa', 'Pre-ritornello', 'Ritornello', 'Bridge', 'Finale'];
+const SV_JUMP_OFFSET = 120; // px from the top of the screen: the part whose title passed it is "the one you are in"
 
 let svActive = null;
 
@@ -57,6 +60,17 @@ export function showSheetScreen(root, songId) {
   window.__gapp = { ...(window.__gapp || {}), sheet: gapp };
   let destroyed = false;
   let editorClose = null;
+  let activePartId = null; // the part the bottom "+ Accordo" adds to: the one in view, or the last one touched
+  let activeLockUntil = 0; // after a touch (jump, add...) the scroll that follows must not change the choice
+  const holdActive = (id) => { activePartId = id; activeLockUntil = Date.now() + 1800; };
+
+  // ---- parts (round 21): with one unnamed part the sheet looks as it always did, no titles and no jump buttons ----
+  const partsNow = () => sheetParts(song);
+  const isMulti = () => { const p = partsNow(); return p.length > 1 || !!p[0].name; };
+  const partLabel = (p, i) => p.name || 'Parte ' + (i + 1);
+  const partById = (id) => partsNow().find((p) => p.id === id) || null;
+  const activePart = () => partById(activePartId) || partsNow()[partsNow().length - 1];
+  const labelOfId = (id) => { const ps = partsNow(); const i = ps.findIndex((p) => p.id === id); return i < 0 ? '' : partLabel(ps[i], i); };
 
   // ---- sound ----
   const hint = domEl('p', { class: 'sv-hint', id: 'sv-hint', role: 'status', 'aria-live': 'polite', hidden: true });
@@ -164,8 +178,10 @@ export function showSheetScreen(root, songId) {
     paintCols();
   }
   function paintCols() {
-    grid.style.setProperty('--n', String(sheetCols(song)));
-    grid.dataset.cols = String(sheetCols(song));
+    for (const g of [grid, ...grid.querySelectorAll('.sc-grid')]) {
+      g.style.setProperty('--n', String(sheetCols(song)));
+      g.dataset.cols = String(sheetCols(song));
+    }
   }
   function stepCapo(d) {
     const next = Math.min(12, Math.max(0, song.sheet.capo + d));
@@ -192,7 +208,7 @@ export function showSheetScreen(root, songId) {
   // ---- bottom bar ----
   const undoBtn = domEl('button', { type: 'button', class: 'btn', id: 'btn-undo', onclick: undo }, [domEl('span', { class: 'ico' }), 'Annulla']);
   undoBtn.firstChild.innerHTML = SV_UNDO_ICON;
-  const addBtn = domEl('button', { type: 'button', class: 'btn primary', id: 'btn-add-chord', onclick: () => openAddSheet() }, '+ Accordo');
+  const addBtn = domEl('button', { type: 'button', class: 'btn primary', id: 'btn-add-chord' }, '+ Accordo');
   // a song of your own from these chords: bars with a chord and a rhythm each, ready to play
   const makeBtn = domEl('button', { type: 'button', class: 'btn', id: 'btn-make-song', onclick: () => makeSong() }, 'Crea brano');
   function makeSong() {
@@ -205,10 +221,26 @@ export function showSheetScreen(root, songId) {
       msg.textContent = err.message || String(err);
     }
   }
+  function paintBar() {
+    undoBtn.disabled = history.length === 0;
+    makeBtn.hidden = song.sheet.chords.length === 0;
+    domClear(addBtn);
+    if (isMulti()) {
+      addBtn.append('+ Accordo ', domEl('span', { class: 'sv-add-in' }, 'in ' + labelOfId(activePart().id)));
+      addBtn.setAttribute('aria-label', 'Aggiungi un accordo in ' + labelOfId(activePart().id));
+    } else {
+      addBtn.append('+ Accordo');
+      addBtn.removeAttribute('aria-label');
+    }
+    addBtn.onclick = () => openAddSheet(isMulti() ? activePart().id : undefined);
+  }
   const bar = domEl('div', { class: 'sv-bar' }, domEl('div', { class: 'sv-bar-in' }, undoBtn, makeBtn, addBtn));
 
   // ---- cards ----
   const grid = domEl('div', { class: 'sc-grid', id: 'sc-grid' });
+  const jump = domEl('nav', { class: 'sp-jump', id: 'sp-jump', 'aria-label': 'Vai a una parte', hidden: true });
+  const partAddHint = domEl('span', { class: 'sp-add-hint' }, 'Strofa, Ritornello, Bridge…');
+  const partAdd = domEl('button', { type: 'button', class: 'sp-add', id: 'btn-add-part', onclick: () => openAddPart() }, domEl('span', { class: 'sp-add-plus' }, '+ Parte'), partAddHint);
   let dragging = null;
   let swallowClick = false;
 
@@ -241,24 +273,108 @@ export function showSheetScreen(root, songId) {
   function paintGrid() {
     domClear(grid);
     const chords = song.sheet.chords;
-    if (!chords.length) {
-      grid.append(domEl('div', { class: 'sv-empty', id: 'sv-empty' },
-        domEl('h2', null, 'Aggiungi il primo accordo'),
-        domEl('p', { class: 'muted' }, 'Scegli un accordo pronto oppure disegnalo sul manico.'),
-        domEl('button', { type: 'button', class: 'btn primary big', id: 'empty-pick', onclick: () => openAddSheet() }, 'Scegli un accordo'),
-        domEl('button', { type: 'button', class: 'btn big', id: 'empty-draw', onclick: () => openEditor(null) }, 'Disegna sul manico')));
+    const multi = isMulti();
+    grid.className = multi ? 'sc-parts' : 'sc-grid';
+    jump.hidden = !multi;
+    partAdd.hidden = !multi && !chords.length;
+    partAddHint.hidden = multi;
+    domClear(jump);
+    if (!multi) {
+      if (!chords.length) {
+        grid.append(domEl('div', { class: 'sv-empty', id: 'sv-empty' },
+          domEl('h2', null, 'Aggiungi il primo accordo'),
+          domEl('p', { class: 'muted' }, 'Scegli un accordo pronto oppure disegnalo sul manico.'),
+          domEl('button', { type: 'button', class: 'btn primary big', id: 'empty-pick', onclick: () => openAddSheet() }, 'Scegli un accordo'),
+          domEl('button', { type: 'button', class: 'btn big', id: 'empty-draw', onclick: () => openEditor(null) }, 'Disegna sul manico')));
+        return;
+      }
+      chords.forEach((c, i) => grid.append(buildCard(c, i)));
+      grid.append(domEl('button', { type: 'button', class: 'sc sc-add', id: 'sc-add', 'aria-label': 'Aggiungi un accordo', onclick: () => openAddSheet() }, domEl('span', { class: 'sc-add-plus' }, '+'), domEl('span', null, 'Accordo')));
       return;
     }
-    chords.forEach((c, i) => grid.append(buildCard(c, i)));
-    grid.append(domEl('button', { type: 'button', class: 'sc sc-add', id: 'sc-add', 'aria-label': 'Aggiungi un accordo', onclick: () => openAddSheet() }, domEl('span', { class: 'sc-add-plus' }, '+'), domEl('span', null, 'Accordo')));
+    const index = new Map(chords.map((c, i) => [c.id, i]));
+    const parts = partsNow();
+    parts.forEach((p, i) => {
+      const label = partLabel(p, i);
+      jump.append(domEl('button', { type: 'button', class: 'sp-jump-btn', 'data-part': p.id, onclick: () => jumpTo(p.id) }, label));
+      const toggle = domEl('button', { type: 'button', class: 'sp-toggle', 'aria-expanded': p.collapsed ? 'false' : 'true', 'aria-label': (p.collapsed ? 'Apri ' : 'Chiudi ') + label,
+        onclick: () => { activePartId = p.id; song = setPartCollapsed(song, p.id, !p.collapsed); persist(); paint(); } }, p.collapsed ? '▸' : '▾');
+      const name = domEl('button', { type: 'button', class: 'sp-name' + (p.name ? '' : ' unnamed'), 'aria-label': `${label}: tocca per cambiare il nome`, onclick: () => { activePartId = p.id; startRename(p.id); } }, label);
+      const n = p.chordIds.length;
+      const count = domEl('span', { class: 'sp-count' }, p.collapsed ? (n === 1 ? '1 accordo' : n + ' accordi') : '');
+      const menu = domEl('button', { type: 'button', class: 'sp-menu', 'aria-label': `Altro per ${label}`, onclick: () => { activePartId = p.id; openPartMenu(p.id); } }, '⋯');
+      const sec = domEl('section', { class: 'sp' + (p.collapsed ? ' collapsed' : ''), 'data-part': p.id }, domEl('div', { class: 'sp-head' }, toggle, name, count, menu));
+      if (!p.collapsed) {
+        const cards = domEl('div', { class: 'sc-grid sp-cards' });
+        for (const id of p.chordIds) cards.append(buildCard(chords[index.get(id)], index.get(id)));
+        cards.append(domEl('button', { type: 'button', class: 'sc sc-add', 'data-part': p.id, 'aria-label': 'Aggiungi un accordo in ' + label, onclick: () => { activePartId = p.id; openAddSheet(p.id); } }, domEl('span', { class: 'sc-add-plus' }, '+'), domEl('span', null, 'Accordo')));
+        sec.append(cards);
+      }
+      grid.append(sec);
+    });
+  }
+
+  // the part whose title is the last one above the top of the screen (the first one when none is)
+  function spy() {
+    if (!isMulti()) return;
+    let cur = null;
+    for (const sec of grid.querySelectorAll('.sp')) { if (sec.getBoundingClientRect().top <= SV_JUMP_OFFSET || !cur) cur = sec; else break; }
+    if (!cur) return;
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) cur = [...grid.querySelectorAll('.sp')].pop() || cur; // at the very end: the last
+    if (cur.dataset.part !== activePartId && Date.now() >= activeLockUntil) { activePartId = cur.dataset.part; paintBar(); }
+    markJump();
+  }
+  function markJump() {
+    const id = (activePart() || {}).id;
+    for (const b of jump.querySelectorAll('.sp-jump-btn')) {
+      const on = b.dataset.part === id;
+      b.classList.toggle('on', on);
+      if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+      if (on && jump.dataset.last !== id) { jump.dataset.last = id; const l = b.offsetLeft - 12; if (l < jump.scrollLeft || l + b.offsetWidth > jump.scrollLeft + jump.clientWidth) jump.scrollLeft = l; }
+    }
+  }
+  let spyQueued = false;
+  const onScroll = () => { if (spyQueued) return; spyQueued = true; requestAnimationFrame(() => { spyQueued = false; if (!destroyed) spy(); }); };
+  window.addEventListener('scroll', onScroll, { passive: true });
+
+  function jumpTo(partId) {
+    holdActive(partId);
+    const sec = grid.querySelector(`.sp[data-part="${partId}"]`);
+    if (sec) sec.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    paintBar();
+    markJump();
+  }
+
+  // The title becomes a field with the whole name selected: the new one is typed at once.
+  function startRename(partId) {
+    const part = partById(partId);
+    const btn = grid.querySelector(`.sp[data-part="${partId}"] .sp-name`);
+    if (!part || !btn) return;
+    const input = domEl('input', { type: 'text', class: 'sp-name-input', 'aria-label': 'Nome della parte', placeholder: 'Nome della parte', maxlength: '40', autocomplete: 'off', enterkeyhint: 'done' });
+    input.value = part.name;
+    let done = false;
+    const end = (save) => {
+      if (done) return;
+      done = true;
+      const t = input.value.trim();
+      if (save && t !== part.name) commit(renamePart(song, partId, t), 'rename');
+      else paint();
+    };
+    input.addEventListener('blur', () => end(true));
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } else if (e.key === 'Escape') { e.stopPropagation(); end(false); } });
+    btn.replaceWith(input);
+    input.focus();
+    input.select();
+    setTimeout(() => { if (document.activeElement === input && input.value === part.name) input.select(); }, 0);
   }
 
   function paint() {
     paintHeader();
-    paintCols();
     paintGrid();
-    undoBtn.disabled = history.length === 0;
-    makeBtn.hidden = song.sheet.chords.length === 0;
+    paintCols();
+    if (!partById(activePartId)) activePartId = null;
+    paintBar();
+    if (activePartId === null) spy(); else markJump();
   }
 
   // ---- reorder: long press, then drag ----
@@ -297,14 +413,17 @@ export function showSheetScreen(root, songId) {
   grid.addEventListener('pointerup', endGesture);
   grid.addEventListener('pointercancel', endGesture);
 
+  const cardsNow = () => [...grid.querySelectorAll('.sc[data-id]')];
+  // layout box of an element inside the grid (offset*, not the drawn one: cards that are sliding to their place must not count as being
+  // under the finger). The grid is the positioned ancestor of everything it holds.
+  const layoutBox = (el) => { let x = 0; let y = 0; for (let n = el; n && n !== grid; n = n.offsetParent) { x += n.offsetLeft; y += n.offsetTop; } return { l: x, t: y, w: el.offsetWidth, h: el.offsetHeight }; };
   function startDrag() {
     if (!st) return;
     const card = st.card;
     st.drag = true;
     try { grid.setPointerCapture(st.pid); } catch { /* the pointer may be gone */ }
     const r = card.getBoundingClientRect();
-    const from = [...grid.querySelectorAll('.sc[data-id]')].indexOf(card);
-    dragging = { card, from, grabX: st.x - r.left, grabY: st.y - r.top };
+    dragging = { card, grabX: st.x - r.left, grabY: st.y - r.top, dropPart: null };
     card.classList.add('dragging');
     grid.classList.add('reordering');
     if (navigator.vibrate) { try { navigator.vibrate(15); } catch { /* ignore */ } }
@@ -315,17 +434,28 @@ export function showSheetScreen(root, songId) {
     if (!dragging || !st) return;
     const card = dragging.card;
     const { x, y } = st;
-    const others = [...grid.querySelectorAll('.sc[data-id]')].filter((c) => c !== card);
-    // layout boxes (offset*), not the drawn ones: the cards that are sliding to their place must not count as being under the finger
+    const others = cardsNow().filter((c) => c !== card);
     const gr = grid.getBoundingClientRect();
     const px = x - gr.left;
     const py = y - gr.top;
-    const target = others.find((c) => { const l = c.offsetLeft - grid.offsetLeft; const t = c.offsetTop - grid.offsetTop; return px >= l && px <= l + c.offsetWidth && py >= t && py <= t + c.offsetHeight; });
+    const inside = (b) => px >= b.l && px <= b.l + b.w && py >= b.t && py <= b.t + b.h;
+    const target = others.find((c) => inside(layoutBox(c)));
+    // no card under the finger: the part under it (its title, or an empty place in its cards) takes the card at its end
+    let section = null;
+    if (!target) section = [...grid.querySelectorAll('.sp')].find((sec) => inside(layoutBox(sec))) || null;
+    const before = new Map(others.map((c) => [c, c.getBoundingClientRect()]));
+    let moved = false;
     if (target) {
-      const all = [...grid.querySelectorAll('.sc[data-id]')];
-      const before = new Map(others.map((c) => [c, c.getBoundingClientRect()]));
-      if (all.indexOf(target) < all.indexOf(card)) grid.insertBefore(card, target);
-      else target.after(card);
+      const all = cardsNow();
+      if (all.indexOf(target) < all.indexOf(card)) target.before(card); else target.after(card);
+      moved = true;
+    } else if (section && section !== card.closest('.sp')) {
+      const cards = section.querySelector('.sp-cards');
+      if (cards) { cards.insertBefore(card, cards.querySelector('.sc-add')); moved = true; }
+    }
+    dragging.dropPart = section && !section.querySelector('.sp-cards') ? section.dataset.part : null; // a closed part: dropped at its end
+    for (const sec of grid.querySelectorAll('.sp')) sec.classList.toggle('drop', !!dragging.dropPart && sec.dataset.part === dragging.dropPart);
+    if (moved) {
       for (const c of others) {
         const a = before.get(c);
         const b = c.getBoundingClientRect();
@@ -359,6 +489,7 @@ export function showSheetScreen(root, songId) {
     moveDrag(); // also settles the cards after a reflow, when the finger rests
     requestAnimationFrame(autoScroll);
   }
+  const partsSignature = (sg) => JSON.stringify(sg.sheet.parts.map((p) => p.chordIds));
   function finishDrag(was, cancelled) {
     const d = dragging;
     dragging = null;
@@ -367,11 +498,25 @@ export function showSheetScreen(root, songId) {
     grid.classList.remove('reordering');
     card.style.transform = '';
     for (const c of grid.querySelectorAll('.sc')) { c.style.transition = ''; c.style.transform = ''; }
+    for (const sec of grid.querySelectorAll('.sp')) sec.classList.remove('drop');
     swallowClick = true;
     setTimeout(() => { swallowClick = false; }, 60);
-    const to = [...grid.querySelectorAll('.sc[data-id]')].indexOf(card);
-    if (!cancelled && d && to !== d.from) commit(moveChord(song, d.from, to), 'move');
-    else paintGrid();
+    if (cancelled || !d) { paint(); return; }
+    const id = card.dataset.id;
+    const sec = card.closest('.sp');
+    const home = partOfChord(song, id);
+    let partId = d.dropPart;
+    let index;
+    if (!partId) {
+      partId = sec ? sec.dataset.part : partsNow()[0].id;
+      index = (sec || grid).querySelectorAll('.sc[data-id]');
+      index = [...index].indexOf(card);
+    }
+    const next = moveChordToPart(song, id, partId, index);
+    if (partsSignature(next) === partsSignature(song)) { paint(); return; }
+    activePartId = partId;
+    commit(next, 'move');
+    if (home && home.id !== partId) showToast('Spostato in ' + labelOfId(partId));
   }
 
   // ---- sheets (bottom panels) ----
@@ -389,28 +534,98 @@ export function showSheetScreen(root, songId) {
     return close;
   }
 
+  // a list of parts to choose from (for "Sposta in…" and "Copia in…")
+  function openPartPicker(title, skipId, onPick) {
+    openPanel(title, (card, close) => {
+      card.append(domEl('h2', { class: 'dlg-title' }, title));
+      partsNow().forEach((p, i) => {
+        if (p.id === skipId) return;
+        card.append(domEl('button', { type: 'button', class: 'btn sv-item pp-item', 'data-part': p.id, onclick: () => { close(); onPick(p.id); } }, partLabel(p, i)));
+      });
+      card.append(domEl('button', { type: 'button', class: 'btn sv-item', onclick: close }, 'Annulla'));
+    });
+  }
+
   function openMenu(i) {
     const chord = song.sheet.chords[i];
     if (!chord) return;
     const lab = chordLabel(chord, song.sheet.capo);
+    const part = partOfChord(song, chord.id);
+    const at = part.chordIds.indexOf(chord.id);
     openPanel('Accordo ' + lab.name, (card, close) => {
       const item = (id, text, fn, disabled = false) => domEl('button', { type: 'button', class: 'btn sv-item', id, disabled, onclick: () => { close(); fn(); } }, text);
-      const n = song.sheet.chords.length;
+      const toPart = (partId, copy) => {
+        const next = copy ? copyChordToPart(song, chord.id, partId) : moveChordToPart(song, chord.id, partId);
+        activePartId = partId;
+        commit(next, copy ? 'copy' : 'move');
+        showToast((copy ? 'Copiato in ' : 'Spostato in ') + labelOfId(partId));
+        const el = grid.querySelector(`.sp[data-part="${partId}"]`);
+        if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      };
       card.append(
         domEl('h2', { class: 'dlg-title' }, lab.name),
         item('mn-edit', 'Modifica sul manico', () => openEditor(i)),
         item('mn-dup', 'Duplica', () => commit(duplicateChord(song, i), 'dup')),
         domEl('div', { class: 'sv-item-row' },
-          item('mn-left', '◀ Sposta', () => commit(moveChord(song, i, i - 1), 'move'), i === 0),
-          item('mn-right', 'Sposta ▶', () => commit(moveChord(song, i, i + 1), 'move'), i >= n - 1)),
+          item('mn-left', '◀ Sposta', () => commit(moveChord(song, i, i - 1), 'move'), at === 0),
+          item('mn-right', 'Sposta ▶', () => commit(moveChord(song, i, i + 1), 'move'), at >= part.chordIds.length - 1)));
+      if (partsNow().length > 1) {
+        card.append(
+          item('mn-move-to', 'Sposta in…', () => openPartPicker('Sposta in…', part.id, (id) => toPart(id, false))),
+          item('mn-copy-to', 'Copia in…', () => openPartPicker('Copia in…', part.id, (id) => toPart(id, true))));
+      }
+      card.append(
         item('mn-del', 'Elimina', () => { commit(removeChord(song, i), 'remove'); showToast('Accordo eliminato'); }),
         domEl('button', { type: 'button', class: 'btn sv-item', onclick: close }, 'Chiudi'));
       card.querySelector('#mn-del').classList.add('danger');
     });
   }
 
-  function openAddSheet() {
-    openPanel('Aggiungi un accordo', (card, close) => {
+  // ---- parts: add, and the menu of one ----
+  function addPartNamed(name) {
+    let base = song;
+    const ps = partsNow();
+    if (ps.length === 1 && !ps[0].name && name !== 'Strofa') base = renamePart(song, ps[0].id, 'Strofa'); // the chords written so far are the verse
+    const r = addPart(base, name);
+    holdActive(r.partId);
+    commit(r.song, 'addpart');
+    requestAnimationFrame(() => { const el = grid.querySelector(`.sp[data-part="${r.partId}"]`); if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+  }
+  function openAddPart() {
+    openPanel('Nuova parte', (card, close) => {
+      const input = domEl('input', { type: 'text', id: 'part-name', class: 'ad-search', placeholder: 'Un altro nome', 'aria-label': 'Nome della nuova parte', maxlength: '40', autocomplete: 'off', enterkeyhint: 'done' });
+      const go = () => { const t = input.value.trim(); if (!t) return; close(); addPartNamed(t); };
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+      const chips = domEl('div', { class: 'ad-chips sp-names' });
+      for (const n of SV_PART_NAMES) chips.append(domEl('button', { type: 'button', class: 'btn ad-chip sp-name-chip', 'data-name': n, onclick: () => { close(); addPartNamed(n); } }, n));
+      card.append(
+        domEl('div', { class: 'ad-head' }, domEl('h2', { class: 'dlg-title' }, 'Nuova parte'), domEl('button', { type: 'button', class: 'btn icon', 'aria-label': 'Chiudi', onclick: close }, '✕')),
+        chips,
+        domEl('div', { class: 'sp-other' }, input, domEl('button', { type: 'button', class: 'btn primary', id: 'part-name-ok', onclick: go }, 'Aggiungi')));
+    });
+  }
+  function openPartMenu(partId) {
+    const ps = partsNow();
+    const i = ps.findIndex((p) => p.id === partId);
+    if (i < 0) return;
+    openPanel('Parte ' + partLabel(ps[i], i), (card, close) => {
+      const item = (id, text, fn, disabled = false) => domEl('button', { type: 'button', class: 'btn sv-item', id, disabled, onclick: () => { close(); fn(); } }, text);
+      card.append(
+        domEl('h2', { class: 'dlg-title' }, partLabel(ps[i], i)),
+        item('pm-rename', 'Rinomina parte', () => setTimeout(() => startRename(partId), 0)),
+        item('pm-dup', 'Duplica parte', () => { const r = duplicatePart(song, partId); activePartId = r.partId; commit(r.song, 'dup'); }),
+        domEl('div', { class: 'sv-item-row' },
+          item('pm-up', '▲ Sposta su', () => commit(movePart(song, i, i - 1), 'movepart'), i === 0),
+          item('pm-down', 'Sposta giù ▼', () => commit(movePart(song, i, i + 1), 'movepart'), i >= ps.length - 1)),
+        item('pm-del', 'Elimina parte', () => { commit(removePart(song, partId), 'removepart'); showToast('Parte eliminata'); }),
+        domEl('button', { type: 'button', class: 'btn sv-item', onclick: close }, 'Chiudi'));
+      card.querySelector('#pm-del').classList.add('danger');
+    });
+  }
+
+  function openAddSheet(partId) {
+    const where = partId ? ' in ' + labelOfId(partId) : '';
+    openPanel('Aggiungi un accordo' + where, (card, close) => {
       const results = domEl('div', { class: 'ad-results', id: 'ad-results' });
       const chips = domEl('div', { class: 'ad-chips', id: 'ad-chips' });
       const input = domEl('input', {
@@ -419,11 +634,12 @@ export function showSheetScreen(root, songId) {
       });
       const add = (chord, edit) => {
         close();
-        if (edit) { openEditor(null, chord); return; }
-        const next = addChord(song, chord);
-        commit(next, 'add');
-        const made = next.sheet.chords[next.sheet.chords.length - 1];
-        audio.play(strumPlan(chordMidi(made, next.sheet.capo, next.sheet.tuning)), { cut: true, tag: 'add' });
+        if (partId) holdActive(partId);
+        if (edit) { openEditor(null, chord, partId); return; }
+        const r = addChordWithId(song, chord, { partId });
+        commit(r.song, 'add');
+        const made = r.song.sheet.chords.find((c) => c.id === r.chordId);
+        audio.play(strumPlan(chordMidi(made, r.song.sheet.capo, r.song.sheet.tuning)), { cut: true, tag: 'add' });
         const el = grid.querySelector(`.sc[data-id="${made.id}"]`);
         if (el) { el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); el.classList.add('hit'); setTimeout(() => el.classList.remove('hit'), 600); }
       };
@@ -459,18 +675,18 @@ export function showSheetScreen(root, songId) {
         }
       }
       card.append(
-        domEl('div', { class: 'ad-head' }, domEl('h2', { class: 'dlg-title' }, 'Aggiungi un accordo'), domEl('button', { type: 'button', class: 'btn icon', 'aria-label': 'Chiudi', onclick: close }, '✕')),
+        domEl('div', { class: 'ad-head' }, domEl('h2', { class: 'dlg-title' }, 'Aggiungi un accordo' + where), domEl('button', { type: 'button', class: 'btn icon', 'aria-label': 'Chiudi', onclick: close }, '✕')),
         input, chips, results,
-        domEl('button', { type: 'button', class: 'btn big', id: 'add-draw', onclick: () => { close(); openEditor(null); } }, 'Disegna sul manico'));
+        domEl('button', { type: 'button', class: 'btn big', id: 'add-draw', onclick: () => { close(); openEditor(null, null, partId); } }, 'Disegna sul manico'));
       update();
     });
   }
 
   // ---- fretboard editor ----
-  function openEditor(index, startChord = null) {
+  function openEditor(index, startChord = null, partId = undefined) {
     const before = song;
     editorClose = openFretboard({
-      song, index, startChord, audio,
+      song, index, startChord, audio, partId,
       onChange: (next) => { song = next; persist(); },
       onDone: (final) => {
         editorClose = null;
@@ -492,7 +708,7 @@ export function showSheetScreen(root, songId) {
       domEl('div', { class: 'sv-capo' }, capoMinus, capoLabel, capoPlus),
       domEl('div', { class: 'sv-capo sv-cols' }, colsMinus, colsLabel, colsPlus),
       soundSel),
-    capoNote, hint, msg, grid, toast, bar));
+    capoNote, hint, msg, jump, grid, partAdd, toast, bar));
   paint();
 
   svActive = {
@@ -500,6 +716,7 @@ export function showSheetScreen(root, songId) {
       destroyed = true;
       clearTimeout(toastTimer);
       document.removeEventListener('touchmove', blockTouch);
+      window.removeEventListener('scroll', onScroll);
       if (editorClose) editorClose({ silent: true });
       for (const p of document.querySelectorAll('.sv-sheet')) p.remove();
       audio.destroy();
