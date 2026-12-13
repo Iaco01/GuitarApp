@@ -786,7 +786,7 @@ h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
 .fb-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .fb-inner { max-width: 540px; margin: 0 auto; padding: 0 12px 24px 44px; position: relative; }
 .fb-head { position: sticky; top: 0; z-index: 3; background: var(--bg); padding-top: 4px; }
-.fb-marks { display: grid; grid-template-columns: repeat(6, 1fr); }
+.fb-marks { display: grid; grid-template-columns: repeat(6, 1fr); touch-action: none; } /* a finger that drifts a little on the row must not start a scroll and cancel the tap */
 .fb-mark {
   appearance: none; min-height: 58px; padding: 0; border: 0; background: transparent; color: var(--fg); cursor: pointer;
   display: flex; flex-direction: column; align-items: center; justify-content: center; touch-action: manipulation;

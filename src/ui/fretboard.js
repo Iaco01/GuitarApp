@@ -76,7 +76,9 @@ export function openFretboard({ song, index = null, startChord = null, audio, on
   }
   // brings the capo bar (just under the strip of open strings) into view
   function showCapo() {
-    scroller.scrollTop = capo() > 0 ? Math.max(0, (capo() - 1) * rowPx()) : 0;
+    const to = () => { scroller.scrollTop = capo() > 0 ? Math.max(0, (capo() - 1) * rowPx()) : 0; };
+    to();
+    requestAnimationFrame(to); // once more after the layout, in case the first call came before the new rows had a height
   }
 
   // ---- sound ----
