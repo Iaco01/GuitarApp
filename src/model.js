@@ -76,6 +76,32 @@ export function looksAbsolute(frets, capo) {
   return frets.includes(0) || low >= 8;
 }
 
+// Round 21: the parts of a sheet (Strofa, Ritornello...): sheet.parts = [{ id, name, chordIds, collapsed? }]. Every chord belongs to exactly
+// one part and the flat list `chords` is the parts one after the other. A sheet without parts (older) gets one unnamed part with all its
+// chords, which looks exactly like the sheet did before. Broken data is repaired: unknown or repeated ids dropped, orphan chords go to the
+// last part, repeated part ids renamed. Returns a new sheet object (pure).
+export const SHEET_PART_NAME_MAX = 40;
+export function normalizeSheetParts(sh) {
+  const byId = new Map(sh.chords.map((c) => [c.id, c]));
+  const used = new Set();
+  const partIds = new Set();
+  const parts = [];
+  for (const p of Array.isArray(sh.parts) ? sh.parts : []) {
+    if (!p || typeof p !== 'object') continue;
+    const chordIds = [];
+    for (const id of Array.isArray(p.chordIds) ? p.chordIds : []) if (byId.has(id) && !used.has(id)) { used.add(id); chordIds.push(id); }
+    const id = typeof p.id === 'string' && p.id && !partIds.has(p.id) ? p.id : modelUuid();
+    partIds.add(id);
+    const part = { id, name: typeof p.name === 'string' ? p.name.trim().slice(0, SHEET_PART_NAME_MAX) : '', chordIds };
+    if (p.collapsed === true) part.collapsed = true;
+    parts.push(part);
+  }
+  if (!parts.length) parts.push({ id: modelUuid(), name: '', chordIds: [] });
+  const last = parts[parts.length - 1];
+  for (const c of sh.chords) if (!used.has(c.id)) { used.add(c.id); last.chordIds.push(c.id); }
+  return { ...sh, parts, chords: parts.flatMap((p) => p.chordIds.map((id) => byId.get(id))) };
+}
+
 // Repairs a half written sheet so that it always loads (pure). Sheets without `fretBase: 'capo'` get their absolute chords converted.
 export function normalizeSheetData(sh) {
   const src = sh && typeof sh === 'object' && !Array.isArray(sh) ? sh : {};
@@ -100,7 +126,7 @@ export function normalizeSheetData(sh) {
     seen.add(id);
     return { id, name: typeof c.name === 'string' ? c.name : '', nameAuto: c.nameAuto !== false, fingersManual: c.fingersManual === true, frets, fingers, barre };
   });
-  const out = { ...src, capo, tuning: Array.isArray(src.tuning) && src.tuning.length === 6 && src.tuning.every(Number.isFinite) ? src.tuning.slice() : SHEET_TUNING.slice(), chords, fretBase: 'capo' };
+  const out = normalizeSheetParts({ ...src, capo, tuning: Array.isArray(src.tuning) && src.tuning.length === 6 && src.tuning.every(Number.isFinite) ? src.tuning.slice() : SHEET_TUNING.slice(), chords, fretBase: 'capo' });
   if (typeof out.sound !== 'string') delete out.sound;
   if (!(Number.isInteger(out.cols) && out.cols >= 2 && out.cols <= 6)) delete out.cols;
   return out;

@@ -321,3 +321,139 @@ test('legacy sheets: chords saved with absolute frets are converted once (round 
   assert.equal(b.barre.fret, 1);
   assert.equal(createSheet().sheet.fretBase, 'capo');
 });
+
+// ---- round 21: parts ----
+import {
+  addPart, renamePart, removePart, movePart, duplicatePart, moveChordToPart, copyChordToPart, partOfChord, sheetParts, addChordWithId,
+} from '../src/sheet.js';
+
+const named = (n) => chordFromFrets([0, 0, 0, 0, 0, 0], { name: n });
+function partsInvariant(song) {
+  const { chords, parts } = song.sheet;
+  assert.ok(parts.length >= 1);
+  const ids = parts.flatMap((p) => p.chordIds);
+  assert.equal(ids.length, new Set(ids).size, 'a chord in two parts');
+  assert.deepEqual(ids, chords.map((c) => c.id), 'flat order differs from the parts');
+  assert.equal(new Set(parts.map((p) => p.id)).size, parts.length);
+  assert.equal(new Set(chords.map((c) => c.id)).size, chords.length);
+}
+
+test('migration: an old sheet gets one unnamed part with all its chords in order', () => {
+  const old = createSheet();
+  delete old.sheet.parts;
+  old.sheet.chords = ['A', 'B', 'C'].map((n) => ({ ...named(n), id: 'id-' + n }));
+  const m = migrateSong(old);
+  assert.equal(m.sheet.parts.length, 1);
+  assert.equal(m.sheet.parts[0].name, '');
+  assert.deepEqual(m.sheet.parts[0].chordIds, ['id-A', 'id-B', 'id-C']);
+  assert.equal(validateSong(m).ok, true);
+  assert.equal(sheetParts(old).length, 1); // the helper also reads a sheet that was never migrated
+});
+
+test('migration repairs broken parts: unknown ids dropped, duplicates removed, orphans go to the last part', () => {
+  const s = createSheet();
+  s.sheet.chords = ['A', 'B', 'C'].map((n) => ({ ...named(n), id: 'id-' + n }));
+  s.sheet.parts = [{ id: 'p1', name: ' Strofa ', chordIds: ['id-B', 'zzz', 'id-B'] }, { id: 'p1', name: 5, chordIds: ['id-A'] }];
+  const m = migrateSong(s);
+  partsInvariant(m);
+  assert.equal(m.sheet.parts[0].name, 'Strofa');
+  assert.equal(m.sheet.parts.length, 2);
+  assert.deepEqual(m.sheet.chords.map((c) => c.id), ['id-B', 'id-A', 'id-C']);
+  assert.equal(partOfChord(m, 'id-C').id, m.sheet.parts[1].id);
+});
+
+test('addPart / renamePart / movePart / removePart / duplicatePart', () => {
+  let s = addChord(createSheet(), named('Am'));
+  const first = sheetParts(s)[0].id;
+  let r = addPart(s, 'Ritornello');
+  s = r.song;
+  partsInvariant(s);
+  assert.equal(s.sheet.parts.length, 2);
+  assert.equal(s.sheet.parts[1].id, r.partId);
+  s = addChordWithId(s, named('C'), { partId: r.partId }).song;
+  s = addChordWithId(s, named('G'), { partId: r.partId }).song;
+  partsInvariant(s);
+  assert.deepEqual(s.sheet.chords.map((c) => c.name), ['Am', 'C', 'G']);
+  s = renamePart(s, first, '  Strofa  ');
+  assert.equal(s.sheet.parts[0].name, 'Strofa');
+  s = movePart(s, 1, 0);
+  assert.deepEqual(s.sheet.chords.map((c) => c.name), ['C', 'G', 'Am']);
+  partsInvariant(s);
+  const d = duplicatePart(s, r.partId);
+  assert.equal(d.song.sheet.parts.length, 3);
+  assert.equal(d.song.sheet.parts[1].id, d.partId);
+  assert.deepEqual(d.song.sheet.chords.map((c) => c.name), ['C', 'G', 'C', 'G', 'Am']);
+  partsInvariant(d.song);
+  const ids = d.song.sheet.chords.map((c) => c.id);
+  assert.equal(new Set(ids).size, 5);
+  const gone = removePart(d.song, r.partId);
+  assert.deepEqual(gone.sheet.chords.map((c) => c.name), ['C', 'G', 'Am']);
+  partsInvariant(gone);
+});
+
+test('removing the only part empties it and keeps one part', () => {
+  let s = addChord(createSheet(), named('Am'));
+  s = removePart(s, sheetParts(s)[0].id);
+  assert.equal(s.sheet.chords.length, 0);
+  assert.equal(s.sheet.parts.length, 1);
+  assert.equal(s.sheet.parts[0].name, '');
+});
+
+test('moveChordToPart / copyChordToPart / addChord with partId and index', () => {
+  let s = createSheet();
+  for (const n of ['Am', 'F']) s = addChord(s, named(n));
+  const r = addPart(s, 'Ritornello');
+  s = r.song;
+  s = addChord(s, named('C'), { partId: r.partId });
+  const am = s.sheet.chords[0].id;
+  const moved = moveChordToPart(s, am, r.partId, 0);
+  partsInvariant(moved);
+  assert.deepEqual(moved.sheet.chords.map((c) => c.name), ['F', 'Am', 'C']);
+  assert.equal(partOfChord(moved, am).id, r.partId);
+  const copied = copyChordToPart(s, am, r.partId);
+  partsInvariant(copied);
+  assert.deepEqual(copied.sheet.chords.map((c) => c.name), ['Am', 'F', 'C', 'Am']);
+  assert.equal(new Set(copied.sheet.chords.map((c) => c.id)).size, 4);
+  assert.deepEqual(addChord(s, named('G'), { partId: sheetParts(s)[0].id, index: 1 }).sheet.chords.map((c) => c.name), ['Am', 'G', 'F', 'C']);
+  assert.equal(moveChordToPart(s, 'nope', r.partId), s);
+  assert.equal(moveChordToPart(s, am, 'nope'), s);
+});
+
+test('old operations keep parts consistent (index based)', () => {
+  let s = createSheet();
+  for (const n of ['A', 'B', 'C']) s = addChord(s, named(n));
+  s = duplicateChord(s, 1);
+  partsInvariant(s);
+  s = moveChord(s, 0, 2);
+  partsInvariant(s);
+  s = removeChord(s, 0);
+  partsInvariant(s);
+  assert.equal(s.sheet.chords.length, 3);
+});
+
+test('property: 200 random operations never orphan or duplicate a chord (fixed seed)', () => {
+  let seed = 12345;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  let s = createSheet();
+  for (let i = 0; i < 200; i++) {
+    const parts = sheetParts(s);
+    const chords = s.sheet.chords;
+    const part = parts[rnd(parts.length)];
+    const chord = chords.length ? chords[rnd(chords.length)] : null;
+    switch (rnd(11)) {
+      case 0: s = addPart(s, 'P' + i).song; break;
+      case 1: s = addChord(s, named('X' + i), { partId: part.id, index: rnd(part.chordIds.length + 1) }); break;
+      case 2: if (chord) s = moveChordToPart(s, chord.id, part.id, rnd(part.chordIds.length + 1)); break;
+      case 3: if (chord) s = copyChordToPart(s, chord.id, part.id); break;
+      case 4: s = removePart(s, part.id); break;
+      case 5: s = duplicatePart(s, part.id).song; break;
+      case 6: s = movePart(s, rnd(parts.length), rnd(parts.length)); break;
+      case 7: if (chords.length) s = removeChord(s, rnd(chords.length)); break;
+      case 8: if (chords.length) s = moveChord(s, rnd(chords.length), rnd(chords.length)); break;
+      case 9: if (chords.length) s = duplicateChord(s, rnd(chords.length)); break;
+      default: s = renamePart(s, part.id, 'N' + i);
+    }
+    partsInvariant(s);
+  }
+  partsInvariant(migrateSong(JSON.parse(JSON.stringify(s))));
+});

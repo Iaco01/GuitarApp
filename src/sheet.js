@@ -4,7 +4,7 @@
 // capo itself, 1 = the first fret above the capo: the same numbers as in a tab), fingers: [6 x null | 1..4], barre: null | { fret,
 // from, to } }. The notes that sound are tuning + capo + fret. Every operation returns a new object.
 
-import { createSong, SHEET_TUNING } from './model.js';
+import { createSong, SHEET_TUNING, normalizeSheetParts, SHEET_PART_NAME_MAX } from './model.js';
 import { identifyChord, chordNoteName } from './chordrec.js';
 import { getChordShapes, defaultFingers } from './chords-db.js';
 import { parseChord } from './chord.js';
@@ -25,7 +25,7 @@ export function createSheet({ title = 'Nuova scheda', capo = 0 } = {}) {
   return createSong({
     kind: 'sheet',
     title,
-    sheet: { capo, tuning: SHEET_TUNING.slice(), chords: [], fretBase: 'capo' },
+    sheet: { capo, tuning: SHEET_TUNING.slice(), chords: [], fretBase: 'capo', parts: [{ id: sheetId(), name: '', chordIds: [] }] },
   });
 }
 
@@ -287,41 +287,169 @@ export function strumPlan(midi, { startSec = 0, durSec = 2.5, vel = 0.8, bpm = 1
 }
 
 // ---- operations on the song (new object each time) ----
+// Parts (round 21): see normalizeSheetParts in model.js. `chords` is always the parts one after the other, so the index based
+// operations keep working; a sheet that was never migrated is read through `sheetParts`.
 
-const withChords = (song, chords) => ({ ...song, sheet: { ...song.sheet, chords } });
+const clean = (song) => (song.sheet.parts && song.sheet.parts.every((p) => Array.isArray(p.chordIds)) ? song : { ...song, sheet: normalizeSheetParts(song.sheet) });
+const withParts = (song, parts) => ({ ...song, sheet: normalizeSheetParts({ ...song.sheet, parts }) });
+const cloneParts = (song) => song.sheet.parts.map((p) => ({ ...p, chordIds: p.chordIds.slice() }));
 
-export function addChord(song, chord, index = song.sheet.chords.length) {
-  const list = song.sheet.chords.slice();
-  const at = Math.min(list.length, Math.max(0, index));
-  list.splice(at, 0, { ...sameDeep(chord), id: sheetId() });
-  return withChords(song, list);
+// The parts of the sheet (an older sheet reads as one unnamed part holding every chord).
+export function sheetParts(song) {
+  return clean(song).sheet.parts;
+}
+
+export function partOfChord(song, chordId) {
+  return sheetParts(song).find((p) => p.chordIds.includes(chordId)) || null;
+}
+
+// `where`: an index in the whole list (older callers) or { partId, index } (index inside the part); default: the end of the last part.
+// Returns { song, chordId }.
+export function addChordWithId(song, chord, where) {
+  const sg = clean(song);
+  const parts = cloneParts(sg);
+  const id = sheetId();
+  let part;
+  let at;
+  if (typeof where === 'number') {
+    const flat = Math.min(sg.sheet.chords.length, Math.max(0, where));
+    let seen = 0;
+    part = parts[parts.length - 1];
+    at = part.chordIds.length;
+    for (const p of parts) {
+      if (flat <= seen + p.chordIds.length) { part = p; at = flat - seen; break; }
+      seen += p.chordIds.length;
+    }
+  } else {
+    part = (where && where.partId && parts.find((p) => p.id === where.partId)) || parts[parts.length - 1];
+    at = where && Number.isInteger(where.index) ? Math.min(part.chordIds.length, Math.max(0, where.index)) : part.chordIds.length;
+  }
+  part.chordIds.splice(at, 0, id);
+  const chords = sg.sheet.chords.concat([{ ...sameDeep(chord), id }]);
+  return { song: withParts({ ...sg, sheet: { ...sg.sheet, chords } }, parts), chordId: id };
+}
+
+export function addChord(song, chord, where) {
+  return addChordWithId(song, chord, where === undefined ? { } : where).song;
 }
 
 // Replaces the chord at `index`, keeping its id.
 export function updateChord(song, index, chord) {
-  const list = song.sheet.chords.slice();
+  const sg = clean(song);
+  const list = sg.sheet.chords.slice();
   if (!list[index]) return song;
   list[index] = { ...sameDeep(chord), id: list[index].id };
-  return withChords(song, list);
+  return { ...sg, sheet: { ...sg.sheet, chords: list } };
 }
 
+// Moves a chord inside its own part (flat indexes); a target in another part does nothing: use moveChordToPart for that.
 export function moveChord(song, from, to) {
-  const n = song.sheet.chords.length;
+  const sg = clean(song);
+  const n = sg.sheet.chords.length;
   if (from === to || from < 0 || from >= n || to < 0 || to >= n) return song;
-  const list = song.sheet.chords.slice();
-  const [c] = list.splice(from, 1);
-  list.splice(to, 0, c);
-  return withChords(song, list);
+  const id = sg.sheet.chords[from].id;
+  const parts = cloneParts(sg);
+  const p = parts.find((x) => x.chordIds.includes(id));
+  const start = parts.slice(0, parts.indexOf(p)).reduce((a, x) => a + x.chordIds.length, 0);
+  if (to < start || to >= start + p.chordIds.length) return song;
+  p.chordIds.splice(from - start, 1);
+  p.chordIds.splice(to - start, 0, id);
+  return withParts(sg, parts);
 }
 
 export function duplicateChord(song, index) {
-  const c = song.sheet.chords[index];
-  return c ? addChord(song, c, index + 1) : song;
+  const c = clean(song).sheet.chords[index];
+  if (!c) return song;
+  const p = partOfChord(song, c.id);
+  return addChord(song, c, { partId: p.id, index: p.chordIds.indexOf(c.id) + 1 });
 }
 
 export function removeChord(song, index) {
-  if (!song.sheet.chords[index]) return song;
-  return withChords(song, song.sheet.chords.filter((_, i) => i !== index));
+  const sg = clean(song);
+  const c = sg.sheet.chords[index];
+  if (!c) return song;
+  const parts = cloneParts(sg).map((p) => ({ ...p, chordIds: p.chordIds.filter((id) => id !== c.id) }));
+  return withParts({ ...sg, sheet: { ...sg.sheet, chords: sg.sheet.chords.filter((x) => x.id !== c.id) } }, parts);
+}
+
+// Moves a chord to another part (or inside the same one), at `index` of that part (default: the end).
+export function moveChordToPart(song, chordId, partId, index) {
+  const sg = clean(song);
+  const parts = cloneParts(sg);
+  const target = parts.find((p) => p.id === partId);
+  if (!target || !sg.sheet.chords.some((c) => c.id === chordId)) return song;
+  for (const p of parts) p.chordIds = p.chordIds.filter((id) => id !== chordId);
+  const at = Number.isInteger(index) ? Math.min(target.chordIds.length, Math.max(0, index)) : target.chordIds.length;
+  target.chordIds.splice(at, 0, chordId);
+  return withParts(sg, parts);
+}
+
+// A copy of the chord (new id) in `partId`, at `index` (default: the end).
+export function copyChordToPart(song, chordId, partId, index) {
+  const sg = clean(song);
+  const c = sg.sheet.chords.find((x) => x.id === chordId);
+  if (!c || !sg.sheet.parts.some((p) => p.id === partId)) return song;
+  return addChord(sg, c, { partId, index });
+}
+
+// Returns { song, partId }; the new part goes after the last one.
+export function addPart(song, name = '') {
+  const sg = clean(song);
+  const parts = cloneParts(sg);
+  const part = { id: sheetId(), name: String(name || '').trim().slice(0, SHEET_PART_NAME_MAX), chordIds: [] };
+  parts.push(part);
+  return { song: withParts(sg, parts), partId: part.id };
+}
+
+export function renamePart(song, partId, name) {
+  const sg = clean(song);
+  if (!sg.sheet.parts.some((p) => p.id === partId)) return song;
+  return withParts(sg, cloneParts(sg).map((p) => (p.id === partId ? { ...p, name: String(name || '').trim().slice(0, SHEET_PART_NAME_MAX) } : p)));
+}
+
+// Opens or closes a part in the view (not an edit of the chords).
+export function setPartCollapsed(song, partId, collapsed) {
+  const sg = clean(song);
+  return withParts(sg, cloneParts(sg).map((p) => {
+    if (p.id !== partId) return p;
+    const { collapsed: _c, ...rest } = p;
+    return collapsed ? { ...rest, collapsed: true } : rest;
+  }));
+}
+
+// The chords of the part go away with it; the last remaining part is only emptied (a sheet always has a part).
+export function removePart(song, partId) {
+  const sg = clean(song);
+  const part = sg.sheet.parts.find((p) => p.id === partId);
+  if (!part) return song;
+  const gone = new Set(part.chordIds);
+  const chords = sg.sheet.chords.filter((c) => !gone.has(c.id));
+  const parts = sg.sheet.parts.length > 1 ? cloneParts(sg).filter((p) => p.id !== partId) : [{ id: part.id, name: '', chordIds: [] }];
+  return withParts({ ...sg, sheet: { ...sg.sheet, chords } }, parts);
+}
+
+export function movePart(song, from, to) {
+  const sg = clean(song);
+  const n = sg.sheet.parts.length;
+  if (from === to || from < 0 || from >= n || to < 0 || to >= n) return song;
+  const parts = cloneParts(sg);
+  const [p] = parts.splice(from, 1);
+  parts.splice(to, 0, p);
+  return withParts(sg, parts);
+}
+
+// A copy of the part right after it, with copies of its chords (new ids). Returns { song, partId }.
+export function duplicatePart(song, partId) {
+  const sg = clean(song);
+  const idx = sg.sheet.parts.findIndex((p) => p.id === partId);
+  if (idx < 0) return { song, partId: null };
+  const src = sg.sheet.parts[idx];
+  const byId = new Map(sg.sheet.chords.map((c) => [c.id, c]));
+  const copies = src.chordIds.map((id) => ({ ...sameDeep(byId.get(id)), id: sheetId() }));
+  const parts = cloneParts(sg);
+  const copy = { id: sheetId(), name: src.name ? src.name + ' 2' : '', chordIds: copies.map((c) => c.id) };
+  parts.splice(idx + 1, 0, copy);
+  return { song: withParts({ ...sg, sheet: { ...sg.sheet, chords: sg.sheet.chords.concat(copies) } }, parts), partId: copy.id };
 }
 
 export const SHEET_COLS_MIN = 2;
