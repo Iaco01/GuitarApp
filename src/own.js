@@ -10,7 +10,7 @@
 // Every operation returns a new song; operations that give more than a song return { song, ... }.
 
 import { createSong, SHEET_TUNING } from './model.js';
-import { chordNotes, presetChords, sheetId } from './sheet.js';
+import { chordNotes, presetChords, sheetId, sheetParts } from './sheet.js';
 import { strumNotes } from './strum.js';
 
 export const OWN_METERS = ['4/4', '3/4', '6/8'];
@@ -153,8 +153,17 @@ export function createOwnSong({ title = 'Nuovo brano', sheet = null, meter = '4/
   const sh = sheet && sheet.sheet ? sheet.sheet : null;
   const palette = sh && sh.chords.length ? ownClone(sh.chords) : sh ? [] : ownReadyChords();
   const rhythmId = ownDefaultRhythmId(m);
-  const bars = Array.from({ length: OWN_DEFAULT_BARS }, (_, i) => ownNewBar(palette.length ? palette[i % palette.length].id : null, rhythmId));
-  const section = ownNewSection('Strofa', bars);
+  // round 21: a section per part that has chords (a bar per chord, 1-3 chords repeat up to 4 bars); no chords at all: an empty Strofa
+  const sections = [];
+  if (sh) {
+    for (const part of sheetParts(sheet)) {
+      if (!part.chordIds.length) continue;
+      const n = Math.max(OWN_DEFAULT_BARS, part.chordIds.length);
+      const bars = Array.from({ length: n }, (_, i) => ownNewBar(part.chordIds[i % part.chordIds.length], rhythmId));
+      sections.push(ownNewSection(part.name || 'Strofa', bars));
+    }
+  }
+  if (!sections.length) sections.push(ownNewSection('Strofa', Array.from({ length: OWN_DEFAULT_BARS }, (_, i) => ownNewBar(palette.length ? palette[i % palette.length].id : null, rhythmId))));
   const capo = sh && Number.isInteger(sh.capo) ? sh.capo : 0;
   const song = createSong({
     kind: 'own',
@@ -170,8 +179,8 @@ export function createOwnSong({ title = 'Nuovo brano', sheet = null, meter = '4/
       tuning: sh && Array.isArray(sh.tuning) ? sh.tuning.slice() : SHEET_TUNING.slice(),
       palette,
       rhythms: [],
-      sections: [section],
-      order: [{ sectionId: section.id, times: 1 }],
+      sections,
+      order: sections.map((x) => ({ sectionId: x.id, times: 1 })),
     },
   });
   if (sh && typeof sh.sound === 'string') song.own.sound = sh.sound;

@@ -5,7 +5,7 @@ import {
   moveBar, addSection, renameSection, removeSection, setOrder, setSectionTimes, saveRhythm, deleteRhythm, setMeter, setSub, buildOwnTimeline, buildOwnNotePlan,
   ownMatchRhythm, chordAtCell, ownLibraryMeta, setOwnSetting, addToPalette, ownTotalBars, ownRhythmById, ownDefaultRhythmId, cellLabel, ownNextCell, setBarRhythm,
 } from '../src/own.js';
-import { createSheet, addChord, removeChord, chordFromFrets, updateChord } from '../src/sheet.js';
+import { createSheet, addChord, removeChord, chordFromFrets, updateChord, addPart, renamePart, sheetParts } from '../src/sheet.js';
 import { migrateSong, validateSong } from '../src/model.js';
 import { buildExport, parseExport } from '../src/libio.js';
 
@@ -339,4 +339,38 @@ test('library line and palette additions', () => {
   assert.equal(r.song.own.palette.length, 3);
   assert.equal(r.song.own.palette[2].id, r.chordId);
   assert.equal(ownRhythmById(r.song, 'xx'), null);
+});
+
+test('createOwnSong from a sheet with parts: one section per part, a bar per chord, short parts repeat up to 4 bars (round 21)', () => {
+  const named = (n, fr) => chordFromFrets(f(fr), { name: n });
+  let sh = createSheet({ title: 'Parti' });
+  sh = renamePart(sh, sheetParts(sh)[0].id, 'Strofa');
+  for (const [n, fr] of [['Am', 'x 0 2 2 1 0'], ['F', '1 3 3 2 1 1'], ['C', 'x 3 2 0 1 0'], ['G', '3 2 0 0 0 3']]) sh = addChord(sh, named(n, fr));
+  const r = addPart(sh, 'Ritornello');
+  sh = r.song;
+  sh = addChord(sh, named('C', 'x 3 2 0 1 0'), { partId: r.partId });
+  sh = addChord(sh, named('G', '3 2 0 0 0 3'), { partId: r.partId });
+  const s = createOwnSong({ sheet: sh });
+  assert.deepEqual(s.own.sections.map((x) => x.name), ['Strofa', 'Ritornello']);
+  assert.deepEqual(s.own.sections.map((x) => x.bars.length), [4, 4]);
+  const names = (sec) => sec.bars.map((b) => s.own.palette.find((c) => c.id === b.chords[0].chordId).name);
+  assert.deepEqual(names(s.own.sections[0]), ['Am', 'F', 'C', 'G']);
+  assert.deepEqual(names(s.own.sections[1]), ['C', 'G', 'C', 'G']);
+  assert.deepEqual(s.own.order, s.own.sections.map((x) => ({ sectionId: x.id, times: 1 })));
+  assert.equal(s.own.palette.length, 6);
+  assert.ok(s.own.sections.every((x) => x.bars.every((b) => b.rhythmId === ownDefaultRhythmId('4/4'))));
+  assert.equal(validateSong(s).ok, true, validateSong(s).errors.join());
+  assert.notEqual(s.own.palette[0], sh.sheet.chords[0]);
+});
+
+test('createOwnSong with parts: long parts get a bar per chord, empty parts are skipped, an unnamed part is Strofa', () => {
+  let sh = createSheet();
+  for (let i = 0; i < 6; i++) sh = addChord(sh, chordFromFrets(f('x 0 2 2 1 0')));
+  const r = addPart(sh, 'Vuota');
+  sh = addPart(r.song, 'Bridge').song;
+  sh = addChord(sh, chordFromFrets(f('3 2 0 0 0 3')), { partId: sheetParts(sh)[2].id });
+  const s = createOwnSong({ sheet: sh });
+  assert.deepEqual(s.own.sections.map((x) => x.name), ['Strofa', 'Bridge']);
+  assert.deepEqual(s.own.sections.map((x) => x.bars.length), [6, 4]);
+  assert.equal(s.own.sections[1].bars.every((b) => b.chords.length === 1), true);
 });
